@@ -195,6 +195,7 @@ export interface ReplayStatePayload {
   clock?: ReplayClock;
   current_price?: number | null;
   timeframe_warning?: string | null;
+  notice?: string | null;
   candle_count?: number;
   candles: Candle[];
   candles_delta?: Candle[];

@@ -18,6 +18,8 @@ interface Props {
   rangeWindow: string;
   updateInterval: UpdateInterval;
   currentTs?: number;
+  minDate?: string;
+  maxDate?: string;
   onToggleCut: () => void;
   onFirstDay: () => void;
   onLatestBar?: () => void;
@@ -45,6 +47,8 @@ export const ReplayBar: React.FC<Props> = ({
   rangeWindow,
   updateInterval,
   currentTs,
+  minDate,
+  maxDate,
   onToggleCut,
   onFirstDay,
   onLatestBar,
@@ -66,10 +70,7 @@ export const ReplayBar: React.FC<Props> = ({
   const windows = isShortTf ? WINDOWS_6M : WINDOWS_3Y;
   const effWindow = isShortTf && !WINDOWS_6M.includes(rangeWindow) ? '6M' : rangeWindow;
 
-  const currentDateValue = currentTs
-    ? new Date(currentTs * 1000).toISOString().slice(0, 10)
-    : '2026-12-18';
-  const minDateValue = isShortTf ? '2026-06-19' : '2023-12-19';
+  const currentDateValue = currentTs ? new Date(currentTs * 1000).toISOString().slice(0, 10) : maxDate ?? '';
   const clockLabel = currentTs
     ? `${new Date(currentTs * 1000).toISOString().replace('T', ' ').slice(0, 16)} UTC`
     : 'Ready';
@@ -116,8 +117,8 @@ export const ReplayBar: React.FC<Props> = ({
         <Calendar size={11} className="text-[#94a3b8]" />
         <input
           type="date"
-          min={minDateValue}
-          max="2026-12-19"
+          min={minDate}
+          max={maxDate}
           value={currentDateValue}
           onChange={(e) => e.target.value && onSelectDate(e.target.value)}
           className="bg-transparent text-[11px] text-white outline-none font-mono"

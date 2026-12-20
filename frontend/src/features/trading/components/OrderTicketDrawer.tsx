@@ -9,6 +9,8 @@ interface Props {
   availableMargin: number;
   margin: string;
   leverage: string;
+  maintenanceMarginRate: number;
+  commissionRate: number;
   onChangeMargin: (v: string) => void;
   onChangeLeverage: (v: string) => void;
   onClose: () => void;
@@ -38,6 +40,8 @@ export const OrderTicketDrawer: React.FC<Props> = ({
   availableMargin,
   margin,
   leverage,
+  maintenanceMarginRate,
+  commissionRate,
   onChangeMargin,
   onChangeLeverage,
   onClose,
@@ -54,6 +58,7 @@ export const OrderTicketDrawer: React.FC<Props> = ({
   const [trailingStop, setTrailingStop] = useState('');
   const [customRatio, setCustomRatio] = useState('2.0');
   const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
 
   if (!open) return null;
 
@@ -61,11 +66,14 @@ export const OrderTicketDrawer: React.FC<Props> = ({
   const levNum = Math.min(1000, Math.max(1, Number(leverage) || 100));
   const estNotional = sizingMode === 'MARGIN' ? sizeNum * levNum : sizingMode === 'NOTIONAL' ? sizeNum : sizeNum * (currentPrice || 0);
   const estPrice = orderType === 'MARKET' ? currentPrice || 0 : Number(triggerPrice) || currentPrice || 0;
-  const estLiq = estPrice > 0 ? (direction === 'LONG' ? estPrice * (1 - 0.99 / levNum) : estPrice * (1 + 0.99 / levNum)) : 0;
+  // Same formula as the backend's isolated-margin liquidation: buffer = 1/leverage - (maintenance + fee)
+  const liqBuffer = Math.max(0.0001, 1 / levNum - (maintenanceMarginRate + commissionRate));
+  const estLiq = estPrice > 0 ? (direction === 'LONG' ? estPrice * (1 - liqBuffer) : estPrice * (1 + liqBuffer)) : 0;
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
     setBusy(true);
+    setError(null);
     try {
       await onSubmit({
         symbol,
@@ -82,6 +90,8 @@ export const OrderTicketDrawer: React.FC<Props> = ({
         trailing_stop_distance: trailingStop ? Number(trailingStop) : null,
       });
       onClose();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Order was rejected');
     } finally {
       setBusy(false);
     }
@@ -228,6 +238,12 @@ export const OrderTicketDrawer: React.FC<Props> = ({
           <div className="flex justify-between"><span className="text-[#8b9bb4]">Est. Notional</span><span className="text-white">${estNotional.toLocaleString(undefined, { maximumFractionDigits: 2 })}</span></div>
           <div className="flex justify-between"><span className="text-[#8b9bb4]">Est. Sim. Liq</span><span className="text-[#f59e0b]">{estLiq > 0 ? estLiq.toFixed(precision) : '--'}</span></div>
         </div>
+
+        {error && (
+          <div className="rounded border border-[#f23645]/40 bg-[#f23645]/10 px-2 py-1.5 text-[11px] text-[#ff8a93]">
+            {error}
+          </div>
+        )}
 
         <button type="submit" disabled={busy || currentPrice === null} className={`w-full py-2 rounded font-bold text-white ${direction === 'LONG' ? 'bg-[#089981] hover:bg-[#078570]' : 'bg-[#f23645] hover:bg-[#d92d3b]'}`}>
           {busy ? 'Submitting...' : `Submit ${direction} ${orderType}`}

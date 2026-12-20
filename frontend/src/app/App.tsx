@@ -68,6 +68,7 @@ export default function App() {
   const [sessions, setSessions] = useState<any[]>([]);
   const [notes, setNotes] = useState<any[]>([]);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [infoMsg, setInfoMsg] = useState<string | null>(null);
 
   const isPlaying = state.clock?.status === 'PLAYING';
   const spec = instruments.find((i) => i.symbol === symbol);
@@ -77,9 +78,24 @@ export default function App() {
   const bid = price !== null ? price - spread / 2 : null;
   const ask = price !== null ? price + spread / 2 : null;
 
+  // Date picker bounds come from the loaded data: 1m/5m are limited to 6 months, other timeframes to 3 years.
+  const dataEndTs = spec?.availability?.end_ts ?? null;
+  const dataStartTs = spec?.availability?.start_ts ?? null;
+  const isShortTf = timeframe === '1m' || timeframe === '5m';
+  const lookbackSec = isShortTf ? 183 * 86400 : 1095 * 86400;
+  const isoDay = (ts: number) => new Date(ts * 1000).toISOString().slice(0, 10);
+  const maxDate = dataEndTs !== null ? isoDay(dataEndTs) : undefined;
+  const minDate = dataEndTs !== null ? isoDay(Math.max(dataStartTs ?? 0, dataEndTs - lookbackSec)) : undefined;
+
   const applyState = useCallback((incoming: ReplayStatePayload) => {
     setState((prev) => mergeReplayState(prev, incoming));
   }, []);
+
+  useEffect(() => {
+    if (!infoMsg) return;
+    const id = window.setTimeout(() => setInfoMsg(null), 7000);
+    return () => window.clearTimeout(id);
+  }, [infoMsg]);
 
   const initReplay = useCallback(
     async (sym: string, mode: 'DATE_TIME' | 'FIRST_DAY' | 'RANDOM_BAR' | 'SELECT_BAR' | 'LATEST' = 'DATE_TIME', startTs?: number) => {
@@ -97,6 +113,7 @@ export default function App() {
           reset_account: false,
         });
         setState(res);
+        if (res.notice) setInfoMsg(res.notice);
         setDrawings(await api.listDrawings(sym));
       } catch (e) {
         setErrorMsg(e instanceof Error ? e.message : 'Start Python backend: python run_backend.py');
@@ -288,6 +305,8 @@ export default function App() {
             rangeWindow={rangeWindow}
             updateInterval={updateInterval}
             currentTs={state.clock?.current_ts}
+            minDate={minDate}
+            maxDate={maxDate}
             onToggleCut={() => setCutMode((v) => !v)}
             onFirstDay={() => initReplay(symbol, 'FIRST_DAY')}
             onLatestBar={() => initReplay(symbol, 'LATEST')}
@@ -434,6 +453,12 @@ export default function App() {
               </div>
             )}
 
+            {infoMsg && !errorMsg && (
+              <div className="absolute top-10 right-3 left-3 z-30 bg-[#131823] border border-[#2962ff] text-[#cbd5e1] text-xs px-3 py-1.5 rounded-lg shadow-lg">
+                {infoMsg}
+              </div>
+            )}
+
             <CandlestickChart
               candles={state.candles || []}
               indicators={state.indicators || []}
@@ -479,6 +504,8 @@ export default function App() {
               leverage={leverage}
               onChangeMargin={setMargin}
               onChangeLeverage={setLeverage}
+              maintenanceMarginRate={Number(spec?.maintenance_margin_rate ?? 0.005)}
+              commissionRate={Number(spec?.commission_rate ?? 0.0002)}
               onClose={() => setOrderOpen(false)}
               onSubmit={async (p) => setState((await api.placeOrder(p)).state)}
             />
@@ -594,7 +621,9 @@ export default function App() {
                           } else if (rangeWindow === '6M') {
                             setRangeWindow('3Y');
                           }
-                          setState(await api.switchTimeframe(tf));
+                          const switched = await api.switchTimeframe(tf);
+                          setState(switched);
+                          if (switched.notice) setInfoMsg(switched.notice);
                         }}
                         className={`px-2 py-1 rounded-lg text-xs font-bold ${timeframe === tf ? 'bg-[#2962ff] text-white' : 'hover:bg-gray-100'}`}
                       >
