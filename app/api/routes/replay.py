@@ -2,7 +2,7 @@ import json
 from typing import Any, Dict, List
 from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import Response
-from ...schemas.requests import ReplayStartReq, SyncChartsReq
+from ...schemas.requests import LiveStartReq, ReplayStartReq, SyncChartsReq
 from ..dependencies import get_engine, resolve_uid
 
 router = APIRouter(prefix="/api/replay", tags=["replay"])
@@ -111,3 +111,25 @@ def configure_multi_chart(req: SyncChartsReq, uid: str = Depends(resolve_uid)):
     eng.sync_mode = req.sync_mode
     eng.sync_charts = req.charts
     return _fast_json({"sync_mode": eng.sync_mode, "panels": eng.get_multi_chart_state()})
+
+
+@router.post("/live/start")
+def start_live_chart(req: LiveStartReq, uid: str = Depends(resolve_uid)):
+    try:
+        return _fast_json(
+            get_engine(uid).start_live(
+                symbol=req.symbol,
+                timeframe=req.timeframe,
+                reset_account=req.reset_account,
+            )
+        )
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@router.post("/live/poll")
+def poll_live_chart(delta: bool = Query(True), uid: str = Depends(resolve_uid)):
+    try:
+        return _fast_json(get_engine(uid).poll_live(delta_only=delta))
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc))

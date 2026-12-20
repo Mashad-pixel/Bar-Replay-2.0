@@ -89,6 +89,7 @@ export default function App() {
   const [cutMode, setCutMode] = useState(false);
   const [rangeWindow, setRangeWindow] = useState('3Y');
   const [showReplayBar, setShowReplayBar] = useState(false);
+  const [liveMode, setLiveMode] = useState(false);
   const [resumePrompt, setResumePrompt] = useState<LastReplay | null>(null);
   const [savePrompt, setSavePrompt] = useState<{ onYes: () => void; onNo: () => void } | null>(null);
   const [showTfMenu, setShowTfMenu] = useState(false);
@@ -109,9 +110,10 @@ export default function App() {
   const spec = instruments.find((i) => i.symbol === symbol);
   const precision = spec?.price_precision ?? (symbol === 'XAU/USD' ? 2 : 5);
   const spread = Number(spec?.spread_assumption || 0.13);
-  const price = state.current_price ?? null;
-  const bid = price !== null ? price - spread / 2 : null;
-  const ask = price !== null ? price + spread / 2 : null;
+  const liveQuote = liveMode ? state.live_quote : null;
+  const price = (liveQuote?.price ?? state.current_price) ?? null;
+  const bid = liveQuote?.bid ?? (price !== null ? price - spread / 2 : null);
+  const ask = liveQuote?.ask ?? (price !== null ? price + spread / 2 : null);
 
   // Date picker bounds come from the loaded data: 1m/5m are limited to 6 months, other timeframes to 3 years.
   const dataEndTs = spec?.availability?.end_ts ?? null;
@@ -136,6 +138,7 @@ export default function App() {
     async (sym: string, mode: 'DATE_TIME' | 'FIRST_DAY' | 'RANDOM_BAR' | 'SELECT_BAR' | 'LATEST' = 'DATE_TIME', startTs?: number) => {
       try {
         setErrorMsg(null);
+        setLiveMode(false);
         const effWin = (timeframe === '1m' || timeframe === '5m') && ['1Y', '2Y', '3Y'].includes(rangeWindow) ? '6M' : rangeWindow;
         const res = await api.startReplay({
           symbol: sym,
@@ -157,6 +160,24 @@ export default function App() {
     [timeframe, updateInterval, speed, rangeWindow]
   );
 
+  const initLive = useCallback(
+    async (sym: string, tf: Timeframe = timeframe) => {
+      try {
+        setErrorMsg(null);
+        setShowReplayBar(false);
+        setCutMode(false);
+        const res = await api.startLive({ symbol: sym, timeframe: tf, reset_account: false });
+        setState(res);
+        setLiveMode(true);
+        if (res.notice) setInfoMsg(res.notice);
+        setDrawings(loadSavedDrawings(sym));
+      } catch (e) {
+        setErrorMsg(e instanceof Error ? e.message : 'Failed to start live chart feed');
+      }
+    },
+    [timeframe]
+  );
+
   useEffect(() => {
     api.listInstruments().then(setInstruments).catch(() => setErrorMsg('Start Python backend: python run_backend.py'));
     api.listSupportedIndicators().then((r) => setSupportedInds(r.indicators)).catch(() => {});
@@ -166,7 +187,7 @@ export default function App() {
   }, []);
 
   useEffect(() => {
-    if (!isPlaying) return;
+    if (!isPlaying || liveMode) return;
     const ms = Math.max(60, Math.round(1000 / Math.max(0.25, speed)));
     let inFlight = false;
     const id = window.setInterval(async () => {
@@ -182,7 +203,25 @@ export default function App() {
       }
     }, ms);
     return () => window.clearInterval(id);
-  }, [isPlaying, speed, applyState]);
+  }, [isPlaying, liveMode, speed, applyState]);
+
+  useEffect(() => {
+    if (!liveMode) return;
+    let inFlight = false;
+    const id = window.setInterval(async () => {
+      if (inFlight) return;
+      inFlight = true;
+      try {
+        const next = await api.pollLive();
+        applyState(next);
+      } catch {
+        // transient network hiccup; next tick retries cleanly
+      } finally {
+        inFlight = false;
+      }
+    }, 3000);
+    return () => window.clearInterval(id);
+  }, [liveMode, applyState]);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -276,17 +315,38 @@ export default function App() {
 
   const startNewReplay = () => {
     setResumePrompt(null);
+    setLiveMode(false);
     setShowReplayBar(true);
     setCutMode(true);
   };
 
-  const enterReplay = () => {
+  const enterReplay = async () => {
+    if (liveMode) {
+      if (!(await settleOpenTrading())) return;
+      setLiveMode(false);
+      await initReplay(symbol, 'LATEST');
+    }
     const saved = loadLastReplay();
     if (saved) {
       setResumePrompt(saved);
       return;
     }
     startNewReplay();
+  };
+
+  const toggleLiveChart = async () => {
+    if (liveMode) {
+      if (!(await settleOpenTrading())) return;
+      await initReplay(symbol, 'LATEST');
+      return;
+    }
+    if (showReplayBar) {
+      if (!(await settleOpenTrading())) return;
+      saveLastReplay();
+      setShowReplayBar(false);
+      setCutMode(false);
+    }
+    await initLive(symbol, timeframe);
   };
 
   const continueLastReplay = async (saved: LastReplay) => {
@@ -368,7 +428,8 @@ export default function App() {
   const openInstrumentInChart = (sym: string) => {
     setSymbol(sym);
     setActiveView('chart');
-    initReplay(sym, 'DATE_TIME');
+    if (liveMode) initLive(sym, timeframe);
+    else initReplay(sym, 'DATE_TIME');
   };
 
   const openDockSection = (tab: DockTab) => {
@@ -514,7 +575,13 @@ export default function App() {
                 <span className="font-semibold text-[13px] text-[#e6edf3] tracking-tight">
                   {spec?.display_name || symbol}
                 </span>
-                {showReplayBar && (
+                {liveMode && (
+                  <span className="px-1.5 py-0.5 rounded text-[9px] font-bold tracking-wide bg-[#089981] text-white flex items-center gap-1">
+                    <span className="w-1.5 h-1.5 rounded-full bg-white animate-pulse" />
+                    {liveQuote?.market_open === false ? 'LIVE (MKT CLOSED)' : 'LIVE'}
+                  </span>
+                )}
+                {showReplayBar && !liveMode && (
                   <span className={`px-1 py-0.5 rounded text-[9px] font-bold tracking-wide ${state.clock?.status === 'COMPLETED' ? 'bg-[#089981] text-white' : 'bg-[#2962ff] text-white'}`}>
                     {state.clock?.status === 'COMPLETED' ? 'COMPLETED' : 'REPLAY'}
                   </span>
@@ -769,7 +836,11 @@ export default function App() {
                 value={symbol}
                 onChange={(e) => {
                   const next = e.target.value;
-                  guardDrawings(() => { setSymbol(next); initReplay(next, 'DATE_TIME'); });
+                  guardDrawings(() => {
+                    setSymbol(next);
+                    if (liveMode) initLive(next, timeframe);
+                    else initReplay(next, 'DATE_TIME');
+                  });
                 }}
                 className="h-6 px-1 rounded bg-[#171d2a] border border-[#242e42] font-bold text-[11px] text-white outline-none cursor-pointer"
               >
@@ -820,7 +891,20 @@ export default function App() {
               </button>
 
               <button
-                onClick={() => (showReplayBar ? guardDrawings(() => leaveReplay(true)) : enterReplay())}
+                onClick={() => guardDrawings(() => { void toggleLiveChart(); })}
+                className={`h-6 px-2 rounded font-semibold text-[10.5px] flex items-center gap-1 transition ${
+                  liveMode
+                    ? 'bg-[#089981] text-white'
+                    : 'bg-[#171d2a] hover:bg-[#1f2738] border border-[#242e42] text-[#cbd5e1]'
+                }`}
+                title="Toggle Free Live Market Chart"
+              >
+                <span className={`w-1.5 h-1.5 rounded-full ${liveMode ? 'bg-white animate-pulse' : 'bg-[#089981]'}`} />
+                <span>Live</span>
+              </button>
+
+              <button
+                onClick={() => (showReplayBar ? guardDrawings(() => leaveReplay(true)) : guardDrawings(() => { void enterReplay(); }))}
                 className={`h-6 px-2 rounded font-semibold text-[10.5px] transition ${showReplayBar ? 'bg-[#2962ff] text-white' : 'bg-[#171d2a] hover:bg-[#1f2738] border border-[#242e42] text-[#cbd5e1]'}`}
                 title="Bar Replay"
               >

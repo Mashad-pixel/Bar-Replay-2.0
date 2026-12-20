@@ -5,7 +5,8 @@ from decimal import Decimal
 import numpy as np
 
 from ..market_data.instruments import get_instrument
-from ..market_data.data_provider import MarketDataStore, HISTORY_WINDOW_SECONDS
+from ..market_data.data_provider import MarketDataStore, HISTORY_WINDOW_SECONDS, SIX_MONTHS_SEC, THREE_YEARS_SEC
+from ..market_data.live_feed import LiveMarketFeed, live_feed as default_live_feed
 from .candle_aggregation import aggregate_candles_strict, bucket_start_ts, SUPPORTED_TIMEFRAMES
 from ..indicators.indicator_engine import compute_indicator
 from .replay_clock import ReplayClockState, ReplayStatus
@@ -41,8 +42,14 @@ class ReplayEngine:
     - Zero lookahead enforced strictly via `MarketDataStore`.
     """
 
-    def __init__(self, data_store: MarketDataStore, initial_capital: Decimal = Decimal("100000")):
+    def __init__(
+        self,
+        data_store: MarketDataStore,
+        initial_capital: Decimal = Decimal("100000"),
+        live_feed: Optional[LiveMarketFeed] = None,
+    ):
         self.data_store = data_store
+        self.live_feed = live_feed or default_live_feed
         self.trading = PaperTradingEngine(initial_capital=initial_capital)
         self.clock: Optional[ReplayClockState] = None
         self.active_indicators: List[Dict[str, Any]] = []
@@ -52,6 +59,8 @@ class ReplayEngine:
         self.sync_charts: List[Dict[str, str]] = []
         self.sync_mode: str = "SINGLE"
         self.notice: Optional[str] = None
+        self.is_live: bool = False
+        self.live_meta: Optional[Dict[str, Any]] = None
 
     def _push_snapshot(self):
         if self.clock is None:
@@ -163,6 +172,8 @@ class ReplayEngine:
                 chosen_ts = int(times[idx])
 
         prev_clock = self.clock
+        self.is_live = False
+        self.live_meta = None
         self.notice = None
         if reset_account:
             self.trading = PaperTradingEngine(
@@ -223,6 +234,11 @@ class ReplayEngine:
         tf_min_ts, tf_max_ts = self.data_store.get_timeframe_bounds(self.clock.symbol, new_timeframe)
         note = None
         rewind_notice = None
+        if self.is_live:
+            _, tf_max_live = self._get_effective_bounds(self.clock.symbol, new_timeframe)
+            self.clock.current_ts = max(self.clock.current_ts, tf_max_live)
+            self.clock.end_ts = max(self.clock.end_ts, self.clock.current_ts)
+            return self.get_state_payload()
         if new_timeframe in ("1m", "5m") and self.clock.current_ts < tf_min_ts:
             df = self.data_store.load_bars(self.clock.symbol)
             times = df["time"].to_numpy(dtype=np.int64)
@@ -354,6 +370,144 @@ class ReplayEngine:
             reset_account=True,
         )
 
+    def _get_effective_bounds(self, symbol: str, timeframe: str) -> tuple:
+        if not self.is_live:
+            return self.data_store.get_timeframe_bounds(symbol, timeframe)
+        base_df = self.data_store.load_bars(symbol)
+        merged = self.live_feed.merge_with_dataframe(symbol, base_df)
+        if merged.empty:
+            return 0, 0
+        min_ts = int(merged["time"].iloc[0])
+        max_ts = int(merged["time"].iloc[-1])
+        span = SIX_MONTHS_SEC if timeframe in ("1m", "5m") else THREE_YEARS_SEC
+        return max(min_ts, max_ts - span), max_ts
+
+    def _get_visible_bars(self, symbol: str, timeframe: str, current_ts: int):
+        if not self.is_live:
+            return self.data_store.get_bars_for_timeframe(symbol, timeframe, current_ts)
+        if timeframe in ("1m", "5m"):
+            _, df_1m = self.data_store._load_tiers(symbol)
+            base_src = df_1m if (df_1m is not None and not df_1m.empty) else self.data_store.load_bars(symbol)
+            merged = self.live_feed.merge_with_dataframe(symbol, base_src)
+            if merged.empty:
+                return merged
+            max_ts = int(merged["time"].iloc[-1])
+            tf_min = max(int(merged["time"].iloc[0]), max_ts - SIX_MONTHS_SEC)
+        else:
+            base_src = self.data_store.load_bars(symbol)
+            merged = self.live_feed.merge_with_dataframe(symbol, base_src)
+            if merged.empty:
+                return merged
+            max_ts = int(merged["time"].iloc[-1])
+            tf_min = max(int(merged["time"].iloc[0]), max_ts - THREE_YEARS_SEC)
+
+        times = merged["time"].to_numpy(dtype=np.int64)
+        start_idx = int(np.searchsorted(times, tf_min, side="left"))
+        end_idx = int(np.searchsorted(times, current_ts, side="right"))
+        if end_idx <= start_idx:
+            return merged.iloc[0:0]
+        return merged.iloc[start_idx:end_idx]
+
+    def start_live(self, symbol: str, timeframe: str = "15m", reset_account: bool = False) -> dict:
+        if timeframe not in SUPPORTED_TIMEFRAMES:
+            raise ValueError(f"Unsupported timeframe '{timeframe}'. Supported: {list(SUPPORTED_TIMEFRAMES.keys())}")
+        spec = get_instrument(symbol)
+        base_df = self.data_store.load_bars(spec.symbol)
+        stored_last_ts = int(base_df["time"].iloc[-1]) if not base_df.empty else 0
+
+        quote = self.live_feed.refresh_live(spec.symbol, stored_last_ts=stored_last_ts, force_backfill=True)
+        merged = self.live_feed.merge_with_dataframe(spec.symbol, base_df)
+        if merged.empty:
+            raise ValueError(f"No historical or live data available for {spec.symbol}.")
+
+        latest_ts = max(int(merged["time"].iloc[-1]), int(quote.get("timestamp") or 0))
+        prev_clock = self.clock
+        self.notice = None
+        if reset_account:
+            self.trading = PaperTradingEngine(
+                initial_capital=self.trading.account.initial_capital,
+                account_name=self.trading.account.name,
+                slippage_bps=self.trading.slippage_bps,
+            )
+        elif prev_clock is not None and prev_clock.symbol != spec.symbol:
+            self.notice = _rewind_notice(self.trading.rewind_to(latest_ts))
+
+        self.history_stack.clear()
+        self.is_live = True
+        self.live_meta = quote
+        self.clock = ReplayClockState(
+            session_id=f"LIVE-{uuid.uuid4().hex[:8].upper()}",
+            symbol=spec.symbol,
+            start_ts=latest_ts,
+            current_ts=latest_ts,
+            end_ts=latest_ts,
+            chart_timeframe=timeframe,
+            replay_update_interval="1m",
+            playback_speed=1.0,
+            status=ReplayStatus.READY,
+            step_count=0,
+        )
+        px = quote.get("price")
+        if px is not None:
+            self.mark_prices[spec.symbol] = D(px)
+        else:
+            self.mark_prices[spec.symbol] = D(merged["close"].iloc[-1])
+
+        payload = self.get_state_payload()
+        if self.notice:
+            payload["notice"] = self.notice
+        return payload
+
+    def poll_live(self, delta_only: bool = True) -> dict:
+        if self.clock is None or not self.is_live:
+            raise ValueError("Live chart mode is not active.")
+        sym = self.clock.symbol
+        base_df = self.data_store.load_bars(sym)
+        stored_last_ts = int(base_df["time"].iloc[-1]) if not base_df.empty else 0
+        prev_ts = self.clock.current_ts
+
+        quote = self.live_feed.refresh_live(sym, stored_last_ts=stored_last_ts, force_backfill=False)
+        self.live_meta = quote
+        merged = self.live_feed.merge_with_dataframe(sym, base_df)
+        if merged.empty:
+            return self.get_state_payload(delta_only=delta_only)
+
+        new_ts = max(prev_ts, int(merged["time"].iloc[-1]), int(quote.get("timestamp") or 0))
+        # Evaluate paper trading brackets/limits/stops against the updated live bar(s)
+        times = merged["time"].to_numpy(dtype=np.int64)
+        from_idx = max(0, int(np.searchsorted(times, (prev_ts // 60) * 60, side="left")))
+        recent_bars = merged.iloc[from_idx:]
+        triggered_trades = []
+        for row in recent_bars.itertuples(index=False):
+            bar_dict = {
+                "time": int(row.time),
+                "open": float(row.open),
+                "high": float(row.high),
+                "low": float(row.low),
+                "close": float(row.close),
+            }
+            closed = self.trading.evaluate_bar(
+                symbol=sym,
+                bar=bar_dict,
+                mark_prices=self.mark_prices,
+                session_id=self.clock.session_id,
+                update_interval="1m",
+            )
+            triggered_trades.extend([t.to_dict() for t in closed])
+
+        if quote.get("price") is not None:
+            self.mark_prices[sym] = D(quote["price"])
+
+        self.clock.current_ts = new_ts
+        self.clock.end_ts = max(self.clock.end_ts, new_ts)
+        self.clock.step_count += 1
+        payload = self.get_state_payload(delta_only=delta_only, since_ts=max(0, prev_ts - SUPPORTED_TIMEFRAMES[self.clock.chart_timeframe]))
+        if quote.get("price") is not None:
+            payload["current_price"] = float(quote["price"])
+            self.mark_prices[sym] = D(quote["price"])
+        payload["newly_closed_trades"] = triggered_trades
+        return payload
+
     def get_multi_chart_state(self) -> List[dict]:
         if self.clock is None:
             return []
@@ -362,7 +516,7 @@ class ReplayEngine:
         for idx, p in enumerate(panels):
             sym = p["symbol"]
             tf = p["timeframe"]
-            vis = self.data_store.get_bars_for_timeframe(sym, tf, self.clock.current_ts)
+            vis = self._get_visible_bars(sym, tf, self.clock.current_ts)
             candles, warn = aggregate_candles_strict(vis, tf, self.clock.current_ts, max_bars=DEFAULT_MAX_CHART_BARS)
             p_inds = [
                 compute_indicator(candles, cfg["name"], cfg.get("params", {}), visible=bool(cfg.get("visible", True)))
@@ -388,7 +542,7 @@ class ReplayEngine:
             return {"candles": [], "indicators": [], "has_older": False}
         tf = self.clock.chart_timeframe
         end = int(before_ts) - 1
-        vis = self.data_store.get_bars_for_timeframe(self.clock.symbol, tf, end)
+        vis = self._get_visible_bars(self.clock.symbol, tf, end)
         if vis.empty:
             return {"candles": [], "indicators": [], "has_older": False}
         candles, _ = aggregate_candles_strict(vis, tf, end, max_bars=int(limit))
@@ -406,7 +560,8 @@ class ReplayEngine:
 
         tf = self.clock.chart_timeframe
         tf_sec = SUPPORTED_TIMEFRAMES[tf]
-        vis = self.data_store.get_bars_for_timeframe(self.clock.symbol, tf, self.clock.current_ts)
+        vis = self._get_visible_bars(self.clock.symbol, tf, self.clock.current_ts)
+        mode_label = "LIVE_MARKET" if self.is_live else "HISTORICAL_REPLAY"
 
         if delta_only and not vis.empty:
             # Slice recent tail (enough for indicator warmup + developing candle update).
@@ -442,7 +597,9 @@ class ReplayEngine:
                 indicators_delta.append(ind_res)
 
             return {
-                "mode": "HISTORICAL_REPLAY",
+                "mode": mode_label,
+                "is_live": self.is_live,
+                "live_quote": self.live_meta if self.is_live else None,
                 "is_delta": True,
                 "clock": self.clock.to_dict(),
                 "current_price": current_price,
@@ -472,7 +629,9 @@ class ReplayEngine:
         has_older = bool(candles) and not vis.empty and candles[0]["time"] > bucket_start_ts(int(vis["time"].iloc[0]), tf)
 
         return {
-            "mode": "HISTORICAL_REPLAY",
+            "mode": mode_label,
+            "is_live": self.is_live,
+            "live_quote": self.live_meta if self.is_live else None,
             "is_delta": False,
             "has_older": has_older,
             "history_first_ts": candles[0]["time"] if candles else None,

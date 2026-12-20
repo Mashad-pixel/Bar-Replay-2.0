@@ -144,6 +144,11 @@ export const api = {
     reset_account?: boolean;
   }) => req<ReplayStatePayload>('/api/replay/start', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }),
 
+  startLive: (body: { symbol: string; timeframe?: Timeframe; reset_account?: boolean }) =>
+    req<ReplayStatePayload>('/api/replay/live/start', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }),
+
+  pollLive: () => req<ReplayStatePayload>('/api/replay/live/poll?delta=true', { method: 'POST' }),
+
   getState: () => req<ReplayStatePayload>('/api/replay/state'),
   play: () => req<ReplayStatePayload>('/api/replay/play?delta=true', { method: 'POST' }),
   pause: () => req<ReplayStatePayload>('/api/replay/pause?delta=true', { method: 'POST' }),

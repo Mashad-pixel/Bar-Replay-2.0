@@ -20,6 +20,12 @@ class ReplayStartReq(BaseModel):
     reset_account: bool = True
 
 
+class LiveStartReq(BaseModel):
+    symbol: str = "XAU/USD"
+    timeframe: str = "15m"
+    reset_account: bool = False
+
+
 class SyncChartsReq(BaseModel):
     sync_mode: str = "ALL_CHARTS"
     charts: List[Dict[str, str]]

@@ -221,8 +221,21 @@ export interface MultiChartPanelState {
   indicators: IndicatorOutput[];
 }
 
+export interface LiveQuotePayload {
+  symbol: string;
+  price: number | null;
+  bid: number | null;
+  ask: number | null;
+  timestamp: number;
+  provider: string;
+  market_open: boolean;
+  stale?: boolean;
+}
+
 export interface ReplayStatePayload {
   mode?: string;
+  is_live?: boolean;
+  live_quote?: LiveQuotePayload | null;
   is_delta?: boolean;
   clock?: ReplayClock;
   current_price?: number | null;

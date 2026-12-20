@@ -34,7 +34,7 @@ app.include_router(workspace.router)
 
 @app.get("/api/health")
 def health():
-    return {"status": "ok", "version": "7.0.0", "mode": "HISTORICAL_REPLAY_ONLY"}
+    return {"status": "ok", "version": "7.1.0", "mode": "HISTORICAL_REPLAY_AND_FREE_LIVE"}
 
 
 # Serve built React production UI from frontend/dist at / (mounted last so /api routes take priority)
