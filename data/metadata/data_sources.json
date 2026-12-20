@@ -1,0 +1,21 @@
+{
+  "primary": {
+    "name": "dukascopy-node",
+    "resolution": "m1",
+    "format": "csv",
+    "requires_internet": true
+  },
+  "fallback": {
+    "name": "histdata_or_manual_csv",
+    "resolution": "m1",
+    "format": "csv",
+    "requires_internet": true
+  },
+  "storage": {
+    "preferred": "parquet_snappy",
+    "fallback": "csv",
+    "timezone": "UTC",
+    "fabricate_missing_bars": false
+  },
+  "usd_inr_status": "UNCONFIGURED_NEEDS_VERIFIED_PROVIDER"
+}

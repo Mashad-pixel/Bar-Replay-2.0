@@ -1,0 +1,6 @@
+{
+  "generated_at_utc": null,
+  "status": "PENDING_DOWNLOAD",
+  "note": "No 3-year 1-minute files have been downloaded inside this offline sandbox. Run scripts/download_dukascopy.bat or scripts/download_dukascopy.sh, then run scripts/process_historical_data.py.",
+  "instruments": {}
+}

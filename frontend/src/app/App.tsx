@@ -1,0 +1,670 @@
+import React, { useCallback, useEffect, useState } from 'react';
+import {
+  Activity, BookOpen, ChevronDown, ChevronUp, Compass, Eye, EyeOff,
+  LineChart, List, MoreHorizontal, PenTool, Plus, Redo2, Undo2, User, X,
+} from 'lucide-react';
+import { api } from '../services/api/client';
+import { CandlestickChart } from '../features/chart/components/CandlestickChart';
+import { FloatingDrawingPill } from '../features/drawings/components/FloatingDrawingPill';
+import { ReplayBar } from '../features/replay/components/ReplayBar';
+import { OrderTicketDrawer } from '../features/trading/components/OrderTicketDrawer';
+import { WatchlistView } from '../features/watchlist/components/WatchlistView';
+import { ExploreView } from '../features/explore/components/ExploreView';
+import { JournalView } from '../features/journal/components/JournalView';
+import { ProfileView } from '../features/profile/components/ProfileView';
+import { BottomWorkspaceDock, DockTab } from '../components/panels/BottomWorkspaceDock';
+import { SettingsModal } from '../components/modals/SettingsModal';
+import {
+  ChartDrawing, ChartType, DrawingTool, IndicatorConfig, InstrumentSpec,
+  ReplayStatePayload, Timeframe, UpdateInterval,
+} from '../types/simulator';
+
+const TIMEFRAMES: Timeframe[] = ['1m', '5m', '15m', '30m', '45m', '1h', '2h', '4h', '1W'];
+const CHART_TYPES: ChartType[] = ['CANDLES', 'HOLLOW', 'OHLC', 'LINE', 'AREA'];
+const DEFAULT_PARAMS: Record<string, Record<string, number>> = {
+  SMA: { period: 20 }, EMA: { period: 20 }, WMA: { period: 20 }, VWAP: {},
+  BOLLINGER: { period: 20, std: 2 }, RSI: { period: 14 }, MACD: { fast: 12, slow: 26, signal: 9 },
+  STOCH_RSI: { rsi_period: 14, stoch_period: 14, k_smooth: 3, d_smooth: 3 },
+  STOCHASTIC: { k_period: 14, d_period: 3 }, ATR: { period: 14 }, ADX: { period: 14 },
+  CCI: { period: 20 }, ROC: { period: 12 }, MOMENTUM: { period: 10 }, OBV: {}, VOLUME: {},
+  PSAR: { step: 0.02, max_step: 0.2 }, ICHIMOKU: { tenkan: 9, kijun: 26, senkou_b: 52 },
+  FIBONACCI: { period: 50 }, DONCHIAN: { period: 20 }, SUPERTREND: { period: 10, mult: 3 },
+};
+
+type MainView = 'watchlist' | 'chart' | 'explore' | 'journal' | 'profile';
+
+export default function App() {
+  const [activeView, setActiveView] = useState<MainView>('chart');
+  const [instruments, setInstruments] = useState<InstrumentSpec[]>([]);
+  const [symbol, setSymbol] = useState('XAU/USD');
+  const [timeframe, setTimeframe] = useState<Timeframe>('15m');
+  const [updateInterval, setUpdateInterval] = useState<UpdateInterval>('SAME_AS_TF');
+  const [speed, setSpeed] = useState(1);
+  const [chartType, setChartType] = useState<ChartType>('CANDLES');
+
+  const [state, setState] = useState<ReplayStatePayload>({ candles: [] });
+  const [drawings, setDrawings] = useState<ChartDrawing[]>([]);
+  const [redoStack, setRedoStack] = useState<ChartDrawing[]>([]);
+  const [activeTool, setActiveTool] = useState<DrawingTool>('cursor');
+  const [showFavPill, setShowFavPill] = useState(true);
+  const [pillPos, setPillPos] = useState({ x: 84, y: 74 });
+  const [showOhlcOverlay, setShowOhlcOverlay] = useState(false);
+
+  const [supportedInds, setSupportedInds] = useState<string[]>([]);
+  const [activeIndicators, setActiveIndicators] = useState<IndicatorConfig[]>([]);
+  const [moreMenuOpen, setMoreMenuOpen] = useState(false);
+
+  const [cutMode, setCutMode] = useState(false);
+  const [rangeWindow, setRangeWindow] = useState('3Y');
+  const [showReplayBar, setShowReplayBar] = useState(true);
+  const [showTfMenu, setShowTfMenu] = useState(false);
+  const [orderOpen, setOrderOpen] = useState(false);
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [margin, setMargin] = useState('1000');
+  const [leverage, setLeverage] = useState('100');
+
+  const [dockOpen, setDockOpen] = useState(false);
+  const [dockTab, setDockTab] = useState<DockTab>('positions');
+  const [sessions, setSessions] = useState<any[]>([]);
+  const [notes, setNotes] = useState<any[]>([]);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+
+  const isPlaying = state.clock?.status === 'PLAYING';
+  const spec = instruments.find((i) => i.symbol === symbol);
+  const precision = spec?.price_precision ?? (symbol === 'XAU/USD' ? 2 : 5);
+  const spread = Number(spec?.spread_assumption || 0.13);
+  const price = state.current_price ?? null;
+  const bid = price !== null ? price - spread / 2 : null;
+  const ask = price !== null ? price + spread / 2 : null;
+
+  const initReplay = useCallback(
+    async (sym: string, mode: 'DATE_TIME' | 'FIRST_DAY' | 'RANDOM_BAR' | 'SELECT_BAR' = 'DATE_TIME', startTs?: number) => {
+      try {
+        setErrorMsg(null);
+        const res = await api.startReplay({
+          symbol: sym,
+          mode,
+          start_ts: startTs,
+          range_window: rangeWindow,
+          timeframe,
+          update_interval: updateInterval,
+          speed,
+          reset_account: false,
+        });
+        setState(res);
+        setDrawings(await api.listDrawings(sym));
+      } catch (e) {
+        setErrorMsg(e instanceof Error ? e.message : 'Start Python backend: python run_backend.py');
+      }
+    },
+    [timeframe, updateInterval, speed, rangeWindow]
+  );
+
+  useEffect(() => {
+    api.listInstruments().then(setInstruments).catch(() => setErrorMsg('Start Python backend: python run_backend.py'));
+    api.listSupportedIndicators().then((r) => setSupportedInds(r.indicators)).catch(() => {});
+    api.listSessions().then(setSessions).catch(() => {});
+    api.listNotes().then(setNotes).catch(() => {});
+    initReplay('XAU/USD', 'DATE_TIME');
+  }, []);
+
+  useEffect(() => {
+    if (!isPlaying) return;
+    const ms = Math.max(40, Math.round(1000 / Math.max(0.25, speed)));
+    const id = window.setInterval(async () => {
+      try {
+        setState(await api.stepForward());
+      } catch {
+        await api.pause().then(setState).catch(() => {});
+      }
+    }, ms);
+    return () => window.clearInterval(id);
+  }, [isPlaying, speed]);
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const tag = (e.target as HTMLElement)?.tagName?.toLowerCase();
+      if (tag === 'input' || tag === 'textarea' || tag === 'select') return;
+      if (e.shiftKey && e.key === 'ArrowDown') {
+        e.preventDefault();
+        (isPlaying ? api.pause() : api.play()).then(setState).catch(() => {});
+      } else if (e.shiftKey && e.key === 'ArrowRight') {
+        e.preventDefault();
+        api.stepForward().then(setState).catch(() => {});
+      } else if (e.shiftKey && e.key === 'ArrowLeft') {
+        e.preventDefault();
+        api.stepBackward().then(setState).catch(() => {});
+      } else if (e.key === 'Home') {
+        e.preventDefault();
+        api.restart().then(setState).catch(() => {});
+      } else if (e.key === 'Escape') {
+        setActiveTool('cursor');
+        setCutMode(false);
+        setOrderOpen(false);
+        setSettingsOpen(false);
+        setShowTfMenu(false);
+        setMoreMenuOpen(false);
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [isPlaying]);
+
+  const pushIndicators = async (next: IndicatorConfig[]) => {
+    setActiveIndicators(next);
+    setState(await api.setIndicators(next.map((c) => ({ name: c.name, params: c.params, visible: c.visible }))));
+  };
+
+  const placeQuick = async (direction: 'LONG' | 'SHORT', sl?: number, tp?: number) => {
+    try {
+      setErrorMsg(null);
+      const res = await api.placeOrder({
+        symbol,
+        direction,
+        order_type: 'MARKET',
+        sizing_mode: 'MARGIN',
+        size_value: Math.max(1, Number(margin) || 1000),
+        leverage: Math.min(1000, Math.max(1, Number(leverage) || 100)),
+        margin_mode: 'ISOLATED',
+        stop_loss: sl ?? null,
+        take_profit: tp ?? null,
+      });
+      setState(res.state);
+    } catch (e) {
+      setErrorMsg(e instanceof Error ? e.message : 'Order failed');
+    }
+  };
+
+  const openInstrumentInChart = (sym: string) => {
+    setSymbol(sym);
+    setActiveView('chart');
+    initReplay(sym, 'DATE_TIME');
+  };
+
+  const openDockSection = (tab: DockTab) => {
+    setActiveView('chart');
+    setDockTab(tab);
+    setDockOpen(true);
+  };
+
+  const handleRestoreSession = async (id: string) => {
+    const restored = await api.restoreSession(id);
+    if (restored.clock?.symbol) setSymbol(restored.clock.symbol);
+    if (restored.clock?.chart_timeframe) setTimeframe(restored.clock.chart_timeframe);
+    if (restored.clock?.replay_update_interval) setUpdateInterval(restored.clock.replay_update_interval);
+    if (restored.clock?.playback_speed) setSpeed(restored.clock.playback_speed);
+    if (restored.restored_drawings) setDrawings(restored.restored_drawings);
+    setState(restored);
+    setActiveView('chart');
+  };
+
+  const acc = state.analytics?.account;
+  const lastBar = state.candles.length > 0 ? state.candles[state.candles.length - 1] : null;
+  const prevBar = state.candles.length > 1 ? state.candles[state.candles.length - 2] : lastBar;
+  const chg = lastBar && prevBar ? lastBar.close - prevBar.open : 0;
+  const chgPct = prevBar && prevBar.open > 0 ? (chg / prevBar.open) * 100 : 0;
+
+  return (
+    <div className="flex flex-col h-screen w-screen bg-[#0c0f14] text-white overflow-hidden select-none">
+      {/* ACTIVE MAIN VIEW */}
+      {activeView === 'watchlist' && (
+        <WatchlistView
+          instruments={instruments}
+          activeSymbol={symbol}
+          onSelectInstrument={openInstrumentInChart}
+          onOpenDataTab={() => openDockSection('data')}
+        />
+      )}
+
+      {activeView === 'explore' && (
+        <ExploreView
+          instruments={instruments}
+          analytics={state.analytics}
+          trades={state.trades || []}
+          sessions={sessions}
+          onOpenInstrument={openInstrumentInChart}
+          onOpenSessions={() => openDockSection('sessions')}
+          onOpenData={() => openDockSection('data')}
+          onOpenAnalytics={() => openDockSection('analytics')}
+          onRestoreSession={handleRestoreSession}
+        />
+      )}
+
+      {activeView === 'journal' && (
+        <JournalView
+          trades={state.trades || []}
+          analytics={state.analytics}
+          notes={notes}
+          activeSymbol={symbol}
+          activeSessionId={state.clock?.session_id}
+          activeReplayTs={state.clock?.current_ts}
+          onSaveNote={async (n) => {
+            await api.saveNote(n);
+            setNotes(await api.listNotes());
+          }}
+          onJumpToTimestamp={(sym, ts) => {
+            setSymbol(sym);
+            setActiveView('chart');
+            initReplay(sym, 'DATE_TIME', ts);
+          }}
+        />
+      )}
+
+      {activeView === 'profile' && (
+        <ProfileView
+          analytics={state.analytics}
+          sessionsCount={sessions.length}
+          onOpenSettings={() => setSettingsOpen(true)}
+          onOpenSessions={() => openDockSection('sessions')}
+          onOpenData={() => openDockSection('data')}
+          onAuthChanged={() => {
+            initReplay(symbol, 'DATE_TIME');
+            api.listSessions().then(setSessions).catch(() => {});
+          }}
+        />
+      )}
+
+      {activeView === 'chart' && (
+        <>
+          <ReplayBar
+            visible={showReplayBar}
+            isPlaying={isPlaying}
+            cutMode={cutMode}
+            canStepBack={!!state.can_step_backward}
+            speed={speed}
+            rangeWindow={rangeWindow}
+            updateInterval={updateInterval}
+            currentTs={state.clock?.current_ts}
+            onToggleCut={() => setCutMode((v) => !v)}
+            onFirstDay={() => initReplay(symbol, 'FIRST_DAY')}
+            onRandomBar={() => initReplay(symbol, 'RANDOM_BAR')}
+            onSelectDate={(iso) => {
+              const ts = Math.floor(new Date(`${iso}T00:00:00Z`).getTime() / 1000);
+              if (!isNaN(ts)) initReplay(symbol, 'DATE_TIME', ts);
+            }}
+            onChangeWindow={(w) => {
+              setRangeWindow(w);
+              initReplay(symbol, 'DATE_TIME', state.clock?.current_ts);
+            }}
+            onChangeInterval={async (iv) => {
+              setUpdateInterval(iv);
+              setState(await api.setUpdateInterval(iv));
+            }}
+            onStepBack={async () => setState(await api.stepBackward())}
+            onTogglePlay={async () => setState(isPlaying ? await api.pause() : await api.play())}
+            onStepForward={async () => setState(await api.stepForward())}
+            onRestart={async () => setState(await api.restart())}
+            onChangeSpeed={async (s) => {
+              setSpeed(s);
+              setState(await api.setSpeed(s));
+            }}
+            onSaveSession={async () => {
+              const n = window.prompt('Save Session:', `${symbol} ${new Date().toISOString().slice(0, 10)}`);
+              if (n) {
+                await api.saveSession(n);
+                setSessions(await api.listSessions());
+              }
+            }}
+            onClose={() => setShowReplayBar(false)}
+          />
+          <div className="relative flex-1 flex flex-col min-h-0 min-w-0 bg-[#0c0f14]">
+            {/* Top-Left Transparent Header Overlay */}
+            <div className="absolute top-2.5 left-3 z-20 pointer-events-auto">
+              <div className="flex items-center gap-2">
+                <span className="w-5 h-5 rounded-full bg-[#e6b839] text-[#0c0f14] font-black text-[10px] flex items-center justify-center">
+                  {symbol.slice(0, 2)}
+                </span>
+                <span className="font-semibold text-[15px] text-[#e6edf3] tracking-tight">
+                  {spec?.display_name || symbol}
+                </span>
+              </div>
+              <div className={`text-[13px] font-mono font-medium mt-0.5 ${chg >= 0 ? 'text-[#089981]' : 'text-[#f23645]'}`}>
+                {price !== null ? price.toLocaleString('en-US', { minimumFractionDigits: precision, maximumFractionDigits: precision }) : '--'}{' '}
+                {chg >= 0 ? '+' : ''}{chg.toFixed(precision)} ({chgPct >= 0 ? '+' : ''}{chgPct.toFixed(2)}%)
+              </div>
+              <button
+                onClick={() => setShowOhlcOverlay((v) => !v)}
+                className="mt-1 w-7 h-6 rounded border border-white/15 bg-[#131722]/70 flex items-center justify-center text-[#9ca3af] hover:text-white"
+                title="Toggle OHLC & Active Indicators"
+              >
+                {showOhlcOverlay ? <ChevronUp size={13} /> : <ChevronDown size={13} />}
+              </button>
+              {showOhlcOverlay && lastBar && (
+                <div className="mt-1 px-2 py-1 rounded bg-[#131722]/90 border border-white/10 text-[11px] font-mono text-[#cbd5e1] space-y-1">
+                  <div>
+                    O {lastBar.open.toFixed(precision)} H {lastBar.high.toFixed(precision)} L {lastBar.low.toFixed(precision)} C {lastBar.close.toFixed(precision)}
+                  </div>
+                  {activeIndicators.length > 0 && (
+                    <div className="flex flex-wrap gap-1">
+                      {activeIndicators.map((ind) => (
+                        <span key={ind.id} className="px-1.5 py-0.5 rounded bg-white/10 text-[10px]">
+                          {ind.name}
+                        </span>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
+
+            <FloatingDrawingPill visible={showFavPill} pos={pillPos} activeTool={activeTool} onMove={setPillPos} onSelectTool={setActiveTool} />
+
+            {/* More Sheet: Chart Types, 21 Zero-Lookahead Indicators & Dock Shortcuts */}
+            {moreMenuOpen && (
+              <div className="absolute bottom-3 right-3 z-40 w-[310px] max-h-[75%] overflow-y-auto bg-white text-[#131722] border border-gray-200 rounded-2xl shadow-2xl p-3 space-y-3 text-xs">
+                <div className="flex items-center justify-between border-b border-gray-100 pb-2">
+                  <span className="font-bold flex items-center gap-1.5"><Activity size={14} /> Chart &amp; Indicators</span>
+                  <button onClick={() => setMoreMenuOpen(false)} className="p-1 rounded hover:bg-gray-100"><X size={14} /></button>
+                </div>
+
+                <div>
+                  <div className="text-[11px] font-semibold text-[#64748b] mb-1">Chart Type</div>
+                  <div className="grid grid-cols-5 gap-1">
+                    {CHART_TYPES.map((ct) => (
+                      <button
+                        key={ct}
+                        onClick={() => setChartType(ct)}
+                        className={`py-1 rounded-lg text-[10px] font-bold ${chartType === ct ? 'bg-[#2962ff] text-white' : 'bg-gray-100 text-[#334155]'}`}
+                      >
+                        {ct.slice(0, 4)}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                {activeIndicators.length > 0 && (
+                  <div className="space-y-1">
+                    <div className="text-[11px] font-semibold text-[#64748b]">Active Indicators</div>
+                    {activeIndicators.map((cfg) => (
+                      <div key={cfg.id} className="flex items-center justify-between bg-gray-50 px-2 py-1 rounded-lg">
+                        <span className="font-semibold">{cfg.name}</span>
+                        <div className="flex items-center gap-1">
+                          <button onClick={() => pushIndicators(activeIndicators.map((a) => (a.id === cfg.id ? { ...a, visible: !a.visible } : a)))} className="p-0.5 text-[#475569]">
+                            {cfg.visible ? <Eye size={12} /> : <EyeOff size={12} />}
+                          </button>
+                          <button onClick={() => pushIndicators(activeIndicators.filter((a) => a.id !== cfg.id))} className="p-0.5 text-[#f23645]">
+                            <X size={12} />
+                          </button>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+
+                <div>
+                  <div className="text-[11px] font-semibold text-[#64748b] mb-1">Add Indicator (21 Supported)</div>
+                  <div className="grid grid-cols-3 gap-1 max-h-[140px] overflow-y-auto">
+                    {supportedInds.map((name) => (
+                      <button
+                        key={name}
+                        onClick={() => pushIndicators([...activeIndicators, { id: `IND-${Date.now()}-${name}`, name, params: { ...(DEFAULT_PARAMS[name] || {}) }, visible: true }])}
+                        className="flex items-center justify-between px-1.5 py-1 rounded-lg bg-gray-100 hover:bg-blue-50 text-[10px] font-medium"
+                      >
+                        <span>{name}</span>
+                        <Plus size={10} />
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-2 gap-1.5 pt-2 border-t border-gray-100">
+                  <button onClick={() => { setMoreMenuOpen(false); openDockSection('positions'); }} className="py-1.5 rounded-lg bg-[#131722] text-white font-semibold">Positions / Orders</button>
+                  <button onClick={() => { setMoreMenuOpen(false); openDockSection('data'); }} className="py-1.5 rounded-lg bg-gray-100 text-[#131722] font-semibold">Historical Data</button>
+                </div>
+              </div>
+            )}
+
+            {errorMsg && (
+              <div className="absolute top-2 right-24 z-30 bg-[#f23645] text-white text-xs px-3 py-1 rounded-lg shadow-lg">
+                {errorMsg}
+              </div>
+            )}
+
+            <CandlestickChart
+              candles={state.candles || []}
+              indicators={state.indicators || []}
+              chartType={chartType}
+              precision={precision}
+              positions={state.positions || []}
+              symbol={symbol}
+              timeframeLabel={timeframe}
+              accountBalance={acc?.current_balance ?? 100000}
+              cutMode={cutMode}
+              activeTool={activeTool}
+              drawings={drawings}
+              onSelectStartBar={(ts) => {
+                setCutMode(false);
+                initReplay(symbol, 'SELECT_BAR', ts);
+              }}
+              onAddDrawing={async (d) => {
+                setDrawings((p) => [...p, d]);
+                setRedoStack([]);
+                await api.saveDrawing(d);
+                setActiveTool('cursor');
+              }}
+              onUpdateDrawing={async (d) => {
+                setDrawings((p) => p.map((x) => (x.id === d.id ? d : x)));
+                await api.saveDrawing(d);
+              }}
+              onDeleteDrawing={async (id) => {
+                setDrawings((p) => p.filter((x) => x.id !== id));
+                await api.deleteDrawing(id);
+              }}
+              onModifyPosition={async (posId, body) => setState(await api.modifyPosition(posId, body))}
+              onClosePosition={async (posId) => setState((await api.closePosition(posId, 1.0)).state)}
+              onExecuteFromTool={(dir, sl, tp) => placeQuick(dir, sl, tp)}
+            />
+
+            <OrderTicketDrawer
+              open={orderOpen}
+              symbol={symbol}
+              currentPrice={price}
+              precision={precision}
+              availableMargin={acc?.available_margin ?? 0}
+              margin={margin}
+              leverage={leverage}
+              onChangeMargin={setMargin}
+              onChangeLeverage={setLeverage}
+              onClose={() => setOrderOpen(false)}
+              onSubmit={async (p) => setState((await api.placeOrder(p)).state)}
+            />
+          </div>
+
+          {dockOpen && (
+            <BottomWorkspaceDock
+              open={dockOpen}
+              tab={dockTab}
+              positions={state.positions || []}
+              pendingOrders={state.pending_orders || []}
+              trades={state.trades || []}
+              analytics={state.analytics}
+              instruments={instruments}
+              sessions={sessions}
+              notes={notes}
+              activeSymbol={symbol}
+              activeSessionId={state.clock?.session_id}
+              activeReplayTs={state.clock?.current_ts}
+              onToggleOpen={() => setDockOpen(false)}
+              onSelectTab={setDockTab}
+              onModifyPosition={async (id, b) => setState(await api.modifyPosition(id, b))}
+              onReversePosition={async (id) => setState((await api.reversePosition(id)).state)}
+              onClosePosition={async (id, f) => setState((await api.closePosition(id, f)).state)}
+              onModifyOrder={async (id, b) => setState(await api.modifyOrder(id, b))}
+              onCancelOrder={async (id) => setState(await api.cancelOrder(id))}
+              onImportFile={async (s, f, inc) => {
+                await api.importFile(s, f, inc);
+                setInstruments(await api.listInstruments());
+                if (s === symbol) await initReplay(s, 'DATE_TIME');
+              }}
+              onRestoreSession={handleRestoreSession}
+              onDeleteSession={async (id) => {
+                await api.deleteSession(id);
+                setSessions(await api.listSessions());
+              }}
+              onSaveNote={async (n) => {
+                await api.saveNote(n);
+                setNotes(await api.listNotes());
+              }}
+              onJumpToTimestamp={(s, ts) => {
+                setSymbol(s);
+                initReplay(s, 'DATE_TIME', ts);
+              }}
+            />
+          )}
+        </>
+      )}
+
+      {/* CRISP WHITE BOTTOM TRADING BAR (Chart View) + PERSISTENT 5-TAB NAVIGATION BAR */}
+      <div className="bg-white text-[#131722] border-t border-gray-200 shrink-0 z-30">
+        {activeView === 'chart' && (
+          <>
+            <div className="flex items-center justify-between gap-2 px-3 pt-2 pb-1.5">
+              <button
+                onClick={() => placeQuick('SHORT')}
+                disabled={bid === null}
+                className="flex-1 py-1.5 px-3 rounded-xl bg-[#f23645] hover:bg-[#dc2626] text-white text-center shadow-sm disabled:opacity-40"
+              >
+                <div className="text-[13px] font-bold">Sell</div>
+                <div className="text-[12px] font-mono font-semibold">{bid !== null ? bid.toFixed(precision) : '--'}</div>
+              </button>
+              <div className="flex flex-col items-center px-1">
+                <span className="text-[11px] font-mono text-gray-500">{(spread * 100).toFixed(1)}</span>
+                <input
+                  type="number"
+                  min="1"
+                  value={margin}
+                  onChange={(e) => setMargin(e.target.value)}
+                  className="w-16 text-center bg-[#f1f3f6] rounded-lg py-0.5 text-[13px] font-bold outline-none"
+                />
+              </div>
+              <button
+                onClick={() => placeQuick('LONG')}
+                disabled={ask === null}
+                className="flex-1 py-1.5 px-3 rounded-xl bg-[#2962ff] hover:bg-[#1e53e5] text-white text-center shadow-sm disabled:opacity-40"
+              >
+                <div className="text-[13px] font-bold">Buy</div>
+                <div className="text-[12px] font-mono font-semibold">{ask !== null ? ask.toFixed(precision) : '--'}</div>
+              </button>
+              <button onClick={() => setOrderOpen((v) => !v)} className="p-2 rounded-lg hover:bg-gray-100" title="Order Ticket">
+                <ChevronUp size={18} />
+              </button>
+            </div>
+
+            <div className="flex items-center justify-between px-3 py-1.5 border-t border-gray-100 relative">
+              <select
+                value={symbol}
+                onChange={(e) => {
+                  setSymbol(e.target.value);
+                  initReplay(e.target.value, 'DATE_TIME');
+                }}
+                className="font-extrabold text-[15px] bg-transparent outline-none"
+              >
+                {instruments.map((i) => (
+                  <option key={i.symbol} value={i.symbol}>{i.symbol.replace('/', '')}</option>
+                ))}
+              </select>
+              <div className="relative">
+                <button onClick={() => setShowTfMenu((v) => !v)} className="font-semibold text-[15px] px-2 py-0.5 rounded hover:bg-gray-100">
+                  {timeframe}
+                </button>
+                {showTfMenu && (
+                  <div className="absolute bottom-9 left-1/2 -translate-x-1/2 bg-white border border-gray-200 rounded-xl shadow-2xl p-1.5 flex gap-1 z-50">
+                    {TIMEFRAMES.map((tf) => (
+                      <button
+                        key={tf}
+                        onClick={async () => {
+                          setShowTfMenu(false);
+                          setTimeframe(tf);
+                          setState(await api.switchTimeframe(tf));
+                        }}
+                        className={`px-2 py-1 rounded-lg text-xs font-bold ${timeframe === tf ? 'bg-[#2962ff] text-white' : 'hover:bg-gray-100'}`}
+                      >
+                        {tf}
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
+              <button onClick={() => setShowFavPill((v) => !v)} className={`p-1.5 rounded-lg ${showFavPill ? 'bg-gray-100 text-[#2962ff]' : ''}`} title="Drawing Pill">
+                <PenTool size={17} />
+              </button>
+              <button
+                onClick={() => setShowReplayBar((v) => !v)}
+                className={`px-2.5 py-1 rounded-lg font-black text-xs ${showReplayBar ? 'bg-[#2962ff] text-white' : 'bg-[#131722] text-white'}`}
+                title="Bar Replay"
+              >
+                Replay
+              </button>
+              <button onClick={() => setMoreMenuOpen((v) => !v)} className={`p-1.5 rounded-lg ${moreMenuOpen ? 'bg-gray-100 text-[#2962ff]' : 'hover:bg-gray-100'}`} title="Indicators & Chart Settings">
+                <MoreHorizontal size={18} />
+              </button>
+              <button
+                onClick={async () => {
+                  if (!drawings.length) return;
+                  const last = drawings[drawings.length - 1];
+                  setDrawings((p) => p.slice(0, -1));
+                  setRedoStack((r) => [...r, last]);
+                  await api.deleteDrawing(last.id);
+                }}
+                disabled={!drawings.length}
+                className="p-1.5 rounded-lg hover:bg-gray-100 disabled:opacity-30"
+                title="Undo"
+              >
+                <Undo2 size={17} />
+              </button>
+              <button
+                onClick={async () => {
+                  if (!redoStack.length) return;
+                  const it = redoStack[redoStack.length - 1];
+                  setRedoStack((r) => r.slice(0, -1));
+                  setDrawings((p) => [...p, it]);
+                  await api.saveDrawing(it);
+                }}
+                disabled={!redoStack.length}
+                className="p-1.5 rounded-lg hover:bg-gray-100 disabled:opacity-30"
+                title="Redo"
+              >
+                <Redo2 size={17} />
+              </button>
+            </div>
+          </>
+        )}
+
+        {/* Persistent 5-Tab Bottom Navigation: Watchlist | Chart | Explore | Journal | Profile */}
+        <nav className="grid grid-cols-5 border-t border-gray-200 py-1.5 text-[10px] font-semibold">
+          {(
+            [
+              ['watchlist', 'Watchlist', <List size={18} />],
+              ['chart', 'Chart', <LineChart size={18} />],
+              ['explore', 'Explore', <Compass size={18} />],
+              ['journal', 'Journal', <BookOpen size={18} />],
+              ['profile', 'Profile', <User size={18} />],
+            ] as const
+          ).map(([id, label, icon]) => (
+            <button
+              key={id}
+              onClick={() => setActiveView(id)}
+              className={`flex flex-col items-center py-0.5 gap-0.5 transition ${
+                activeView === id ? 'text-[#2962ff]' : 'text-[#4b5563] hover:text-[#131722]'
+              }`}
+            >
+              {icon}
+              <span>{label}</span>
+            </button>
+          ))}
+        </nav>
+      </div>
+
+      <SettingsModal
+        open={settingsOpen}
+        currentInitialCapital={acc?.initial_capital ?? 100000}
+        onClose={() => setSettingsOpen(false)}
+        onCreateAccount={async (c, n) => setState(await api.createAccount(c, n))}
+        onAuthChanged={() => {
+          initReplay(symbol, 'DATE_TIME');
+          api.listSessions().then(setSessions).catch(() => {});
+        }}
+      />
+    </div>
+  );
+}

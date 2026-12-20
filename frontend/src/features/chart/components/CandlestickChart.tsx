@@ -1,0 +1,341 @@
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { ChevronsRight, Eye, EyeOff, Lock, Trash2, Unlock } from 'lucide-react';
+import { Candle, ChartDrawing, ChartType, DrawingTool, IndicatorOutput, OpenPosition } from '../../../types/simulator';
+import {
+  BOTTOM_AXIS_H, ChartView, PAD_LEFT, PAD_TOP, PlotRect, RIGHT_AXIS_W,
+  computeAutoYRange, idxToTime, timeToIdx, xToIdx, yToPx,
+} from '../utils/chartMath';
+import { hitTestDrawing } from '../utils/drawingsRenderer';
+import { PillHitBox, renderChartCanvas } from '../utils/chartRenderer';
+
+interface Props {
+  candles: Candle[];
+  indicators: IndicatorOutput[];
+  chartType: ChartType;
+  precision: number;
+  positions: OpenPosition[];
+  symbol: string;
+  timeframeLabel: string;
+  accountBalance: number;
+  cutMode: boolean;
+  activeTool: DrawingTool;
+  drawings: ChartDrawing[];
+  compact?: boolean;
+  onSelectStartBar: (ts: number) => void;
+  onAddDrawing: (d: ChartDrawing) => void;
+  onUpdateDrawing: (d: ChartDrawing) => void;
+  onDeleteDrawing: (id: string) => void;
+  onModifyPosition?: (posId: string, body: { stop_loss?: number; take_profit?: number; clear_stop_loss?: boolean; clear_take_profit?: boolean }) => void;
+  onClosePosition?: (posId: string) => void;
+  onExecuteFromTool?: (direction: 'LONG' | 'SHORT', stopLoss: number, takeProfit: number) => void;
+}
+
+const DRAW_PALETTE = ['#2962ff', '#089981', '#f23645', '#f59e0b', '#a855f7', '#d1d4dc'];
+
+export const CandlestickChart: React.FC<Props> = ({
+  candles, indicators, chartType, precision, positions, symbol, accountBalance,
+  cutMode, activeTool, drawings, compact = false,
+  onSelectStartBar, onAddDrawing, onUpdateDrawing, onDeleteDrawing, onModifyPosition, onClosePosition, onExecuteFromTool,
+}) => {
+  const wrapRef = useRef<HTMLDivElement>(null);
+  const canvasRef = useRef<HTMLCanvasElement>(null);
+  const viewRef = useRef<ChartView>({ startIdx: 0, endIdx: 90, priceMin: 0, priceMax: 100, autoY: true, sym: '' });
+  const dragRef = useRef<any>({ mode: 'none' });
+  const hitBoxesRef = useRef<PillHitBox[]>([]);
+  const hoverRef = useRef({ x: 0, y: 0, inside: false, zone: 'plot' as 'plot' | 'priceAxis' | 'timeAxis', barIdx: -1 });
+  const [cursor, setCursor] = useState('grab');
+  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [showSnapBtn, setShowSnapBtn] = useState(false);
+
+  const visibleOsc = indicators.filter((ind) => ind.visible !== false && ind.pane === 'oscillator');
+  const oscHeight = visibleOsc.length > 0 ? (compact ? 68 : 98) : 0;
+
+  const getPlot = useCallback((): PlotRect => {
+    const el = wrapRef.current;
+    const cw = Math.max(el?.clientWidth || 420, 260);
+    const ch = Math.max(el?.clientHeight || 420, 220);
+    const mainH = Math.max(110, ch - PAD_TOP - BOTTOM_AXIS_H - oscHeight);
+    return { cw, ch, left: PAD_LEFT, top: PAD_TOP, w: Math.max(120, cw - PAD_LEFT - RIGHT_AXIS_W), h: mainH, oscTop: PAD_TOP + mainH + 2, oscH: Math.max(0, oscHeight - 4) };
+  }, [oscHeight]);
+
+  const draw = useCallback(() => {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    const p = getPlot();
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    if (canvas.width !== Math.round(p.cw * dpr) || canvas.height !== Math.round(p.ch * dpr)) {
+      canvas.width = Math.round(p.cw * dpr);
+      canvas.height = Math.round(p.ch * dpr);
+    }
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+
+    const v = viewRef.current;
+    const liveDrawings = (dragRef.current.mode === 'move_drw' || dragRef.current.mode === 'resize_drw') && dragRef.current.current
+      ? drawings.map((x) => (x.id === dragRef.current.current.id ? dragRef.current.current : x))
+      : drawings;
+    if (v.autoY) computeAutoYRange(candles, positions, symbol, v);
+    setShowSnapBtn(candles.length > 0 && v.endIdx < candles.length - 4);
+    hitBoxesRef.current = renderChartCanvas({
+      ctx, p, v, candles, indicators, chartType, precision, positions, symbol,
+      accountBalance, drawings: liveDrawings, selectedId, activeTool, activeDrag: dragRef.current, hover: hoverRef.current,
+    });
+  }, [candles, indicators, chartType, precision, positions, symbol, accountBalance, drawings, selectedId, activeTool, getPlot]);
+
+  useEffect(() => {
+    if (!candles.length) return;
+    const v = viewRef.current;
+    const prevLen = (v as any).prevLen || 0;
+    if (v.sym !== symbol) {
+      v.sym = symbol;
+      const show = Math.min(candles.length, 90);
+      v.startIdx = Math.max(0, candles.length - show);
+      v.endIdx = candles.length + Math.max(4, show * 0.08);
+      v.autoY = true;
+    } else if (prevLen > 0 && candles.length !== prevLen) {
+      const delta = candles.length - prevLen;
+      const span = Math.max(10, v.endIdx - v.startIdx);
+      if (Math.abs(delta) > 25) {
+        const show = Math.min(candles.length, 90);
+        v.startIdx = Math.max(0, candles.length - show);
+        v.endIdx = candles.length + Math.max(4, show * 0.08);
+        v.autoY = true;
+      } else if (v.endIdx >= prevLen - 3) {
+        v.endIdx = candles.length + Math.max(4, span * 0.08);
+        v.startIdx = v.endIdx - span;
+      }
+    }
+    (v as any).prevLen = candles.length;
+    draw();
+  }, [candles, symbol, draw]);
+
+  useEffect(() => {
+    const el = wrapRef.current;
+    if (!el) return;
+    const ro = new ResizeObserver(() => draw());
+    ro.observe(el);
+    const onWheel = (e: WheelEvent) => {
+      e.preventDefault();
+      if (!candles.length) return;
+      const rect = el.getBoundingClientRect();
+      const mx = e.clientX - rect.left;
+      const p = getPlot(), v = viewRef.current;
+      if (mx >= p.left + p.w) {
+        v.autoY = false;
+        const f = e.deltaY < 0 ? 0.85 : 1.18, mid = (v.priceMin + v.priceMax) / 2, half = ((v.priceMax - v.priceMin) / 2) * f;
+        v.priceMin = mid - half; v.priceMax = mid + half;
+      } else {
+        const span = v.endIdx - v.startIdx, f = e.deltaY < 0 ? 0.82 : 1.22;
+        const next = Math.max(8, Math.min(Math.max(candles.length * 1.4, 200), span * f));
+        const ratio = Math.max(0.05, Math.min(0.95, (mx - p.left) / p.w)), anchor = v.startIdx + span * ratio;
+        v.startIdx = anchor - next * ratio; v.endIdx = anchor + next * (1 - ratio);
+      }
+      draw();
+    };
+    el.addEventListener('wheel', onWheel, { passive: false });
+    return () => { ro.disconnect(); el.removeEventListener('wheel', onWheel); };
+  }, [candles.length, getPlot, draw]);
+
+  const findPillHit = (x: number, y: number) => hitBoxesRef.current.find((b) => x >= b.x && x <= b.x + b.w && y >= b.y && y <= b.y + b.h);
+
+  const onPointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    e.currentTarget.setPointerCapture(e.pointerId);
+    const rect = e.currentTarget.getBoundingClientRect();
+    const x = e.clientX - rect.left, y = e.clientY - rect.top;
+    const p = getPlot(), v = viewRef.current;
+
+    const pill = findPillHit(x, y);
+    if (pill) {
+      if (pill.kind === 'clear_tp') { onModifyPosition?.(pill.positionId, { clear_take_profit: true }); return; }
+      if (pill.kind === 'clear_sl') { onModifyPosition?.(pill.positionId, { clear_stop_loss: true }); return; }
+      if (pill.kind === 'close_pos') { onClosePosition?.(pill.positionId); return; }
+      dragRef.current = { mode: pill.kind, positionId: pill.positionId, price: yToPx(y, p, v) };
+      setCursor('ns-resize'); draw(); return;
+    }
+
+    if (x >= p.left + p.w) { v.autoY = false; dragRef.current = { mode: 'priceAxis', sy: y, pMin: v.priceMin, pMax: v.priceMax }; return; }
+    if (y >= p.ch - BOTTOM_AXIS_H) { dragRef.current = { mode: 'timeAxis', sx: x, sIdx: v.startIdx, eIdx: v.endIdx }; return; }
+    if (cutMode && candles.length) { onSelectStartBar(candles[Math.max(0, Math.min(candles.length - 1, Math.round(xToIdx(x, p, v))))].time); return; }
+
+    if (activeTool !== 'cursor' && candles.length) {
+      const p1 = { time: idxToTime(candles, xToIdx(x, p, v)), price: Number(yToPx(y, p, v).toFixed(precision)) };
+      if (activeTool === 'hline' || activeTool === 'vline' || activeTool === 'text') {
+        const label = activeTool === 'text' ? window.prompt('Annotation text:', 'Key Level') || 'Note' : undefined;
+        const created: ChartDrawing = { id: `DRW-${Date.now()}`, instrument: symbol, tool_type: activeTool, p1, color: '#2962ff', lineWidth: 1.7, label };
+        onAddDrawing(created); setSelectedId(created.id); return;
+      }
+      dragRef.current = { mode: 'draw_new', p1, p2: p1 }; draw(); return;
+    }
+
+    const hitDrw = hitTestDrawing(x, y, drawings, candles, p, v);
+    if (hitDrw) {
+      setSelectedId(hitDrw.drawing.id);
+      if (!hitDrw.drawing.locked) {
+        dragRef.current = {
+          mode: hitDrw.handle === 'body' ? 'move_drw' : 'resize_drw',
+          handle: hitDrw.handle, orig: JSON.parse(JSON.stringify(hitDrw.drawing)),
+          startIdx: xToIdx(x, p, v), startPrice: yToPx(y, p, v), current: JSON.parse(JSON.stringify(hitDrw.drawing)),
+        };
+        setCursor('move');
+      }
+      draw(); return;
+    }
+
+    setSelectedId(null);
+    dragRef.current = { mode: 'pan2d', sx: x, sy: y, sIdx: v.startIdx, eIdx: v.endIdx, pMin: v.priceMin, pMax: v.priceMax };
+    setCursor('grabbing');
+  };
+
+  const onPointerMove = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    const rect = e.currentTarget.getBoundingClientRect();
+    const x = e.clientX - rect.left, y = e.clientY - rect.top;
+    const p = getPlot(), v = viewRef.current;
+    const zone = x >= p.left + p.w ? 'priceAxis' : y >= p.ch - BOTTOM_AXIS_H ? 'timeAxis' : 'plot';
+    hoverRef.current = { x, y, inside: true, zone, barIdx: Math.round(xToIdx(x, p, v)) };
+    const d = dragRef.current;
+
+    if (d.mode === 'none') {
+      const pill = findPillHit(x, y);
+      if (pill) setCursor(pill.kind.startsWith('drag_') ? 'ns-resize' : 'pointer');
+      else if (zone === 'priceAxis') setCursor('ns-resize');
+      else if (zone === 'timeAxis') setCursor('ew-resize');
+      else if (cutMode || activeTool !== 'cursor') setCursor('crosshair');
+      else setCursor(hitTestDrawing(x, y, drawings, candles, p, v) ? 'move' : 'grab');
+      draw(); return;
+    }
+
+    if (d.mode === 'drag_tp' || d.mode === 'drag_sl') d.price = Number(yToPx(y, p, v).toFixed(precision));
+    else if (d.mode === 'priceAxis') {
+      const f = Math.exp((y - d.sy) * 0.008), mid = (d.pMin + d.pMax) / 2, half = Math.max(1e-6, ((d.pMax - d.pMin) / 2) * f);
+      v.priceMin = mid - half; v.priceMax = mid + half;
+    } else if (d.mode === 'timeAxis') {
+      const f = Math.exp(-(x - d.sx) * 0.008), next = Math.max(8, Math.min(Math.max(candles.length * 1.4, 200), (d.eIdx - d.sIdx) * f)), mid = (d.sIdx + d.eIdx) / 2;
+      v.startIdx = mid - next / 2; v.endIdx = mid + next / 2;
+    } else if (d.mode === 'draw_new' && candles.length) {
+      d.p2 = { time: idxToTime(candles, xToIdx(x, p, v)), price: Number(yToPx(y, p, v).toFixed(precision)) };
+    } else if (d.mode === 'move_drw' && candles.length) {
+      const dIdx = Math.round(xToIdx(x, p, v) - d.startIdx), dPx = yToPx(y, p, v) - d.startPrice;
+      const next: ChartDrawing = JSON.parse(JSON.stringify(d.orig));
+      next.p1 = { time: idxToTime(candles, timeToIdx(candles, d.orig.p1.time) + dIdx), price: Number((d.orig.p1.price + dPx).toFixed(precision)) };
+      if (d.orig.p2) next.p2 = { time: idxToTime(candles, timeToIdx(candles, d.orig.p2.time) + dIdx), price: Number((d.orig.p2.price + dPx).toFixed(precision)) };
+      if (d.orig.tpPrice !== undefined) next.tpPrice = Number((d.orig.tpPrice + dPx).toFixed(precision));
+      if (d.orig.slPrice !== undefined) next.slPrice = Number((d.orig.slPrice + dPx).toFixed(precision));
+      d.current = next;
+    } else if (d.mode === 'resize_drw' && candles.length) {
+      const next: ChartDrawing = JSON.parse(JSON.stringify(d.current));
+      const pt = { time: idxToTime(candles, xToIdx(x, p, v)), price: Number(yToPx(y, p, v).toFixed(precision)) };
+      if (d.handle === 'tp') next.tpPrice = pt.price;
+      else if (d.handle === 'sl') next.slPrice = pt.price;
+      else if (d.handle === 'entry') next.p1 = { ...next.p1, price: pt.price };
+      else if (d.handle === 'tl' && next.p2) { next.p1 = { time: pt.time, price: Math.max(pt.price, next.p2.price) }; next.p2 = { time: next.p2.time, price: Math.min(pt.price, next.p2.price) }; }
+      else if (d.handle === 'tr' && next.p2) { next.p2 = { time: pt.time, price: next.p2.price }; next.p1 = { time: next.p1.time, price: pt.price }; }
+      else if (d.handle === 'bl' && next.p2) { next.p1 = { time: pt.time, price: next.p1.price }; next.p2 = { time: next.p2.time, price: pt.price }; }
+      else if (d.handle === 'br' || d.handle === 'p2') next.p2 = pt;
+      else next.p1 = pt;
+      d.current = next;
+    } else if (d.mode === 'pan2d') {
+      const dx = x - d.sx, dy = y - d.sy, dBars = (dx / p.w) * (d.eIdx - d.sIdx);
+      v.startIdx = d.sIdx - dBars; v.endIdx = d.eIdx - dBars;
+      if (Math.abs(dy) > 3) {
+        v.autoY = false;
+        const dPx = (dy / p.h) * (d.pMax - d.pMin);
+        v.priceMin = d.pMin + dPx; v.priceMax = d.pMax + dPx;
+      }
+    }
+    draw();
+  };
+
+  const onPointerUp = () => {
+    const d = dragRef.current;
+    if (d.mode === 'drag_tp' && d.positionId && d.price > 0) onModifyPosition?.(d.positionId, { take_profit: d.price });
+    else if (d.mode === 'drag_sl' && d.positionId && d.price > 0) onModifyPosition?.(d.positionId, { stop_loss: d.price });
+    else if ((d.mode === 'move_drw' || d.mode === 'resize_drw') && d.current) onUpdateDrawing(d.current);
+    else if (d.mode === 'draw_new' && d.p1 && d.p2 && activeTool !== 'cursor') {
+      const isPos = activeTool === 'long_pos' || activeTool === 'short_pos', isL = activeTool === 'long_pos';
+      const dist = Math.max(Math.abs(d.p2.price - d.p1.price), d.p1.price * 0.004);
+      const created: ChartDrawing = {
+        id: `DRW-${Date.now()}`, instrument: symbol, tool_type: activeTool, p1: d.p1, p2: d.p2,
+        tpPrice: isPos ? Number((isL ? d.p1.price + dist : d.p1.price - dist).toFixed(precision)) : undefined,
+        slPrice: isPos ? Number((isL ? d.p1.price - dist * 0.5 : d.p1.price + dist * 0.5).toFixed(precision)) : undefined,
+        color: '#2962ff', lineWidth: 1.7,
+      };
+      onAddDrawing(created); setSelectedId(created.id);
+    }
+    dragRef.current = { mode: 'none' };
+    setCursor(activeTool !== 'cursor' ? 'crosshair' : 'grab');
+    draw();
+  };
+
+  const selectedDrawing = drawings.find((d) => d.id === selectedId) || null;
+
+  return (
+    <div ref={wrapRef} className="relative flex-1 min-w-0 min-h-0 bg-[#0c0f14] select-none overflow-hidden">
+      <canvas
+        ref={canvasRef}
+        style={{ cursor, width: '100%', height: '100%', display: 'block', touchAction: 'none' }}
+        onPointerDown={onPointerDown} onPointerMove={onPointerMove} onPointerUp={onPointerUp}
+        onPointerLeave={() => { hoverRef.current.inside = false; draw(); }}
+        onDoubleClick={() => { viewRef.current.autoY = true; draw(); }}
+      />
+
+      {selectedDrawing && (
+        <div className="absolute top-12 left-1/2 -translate-x-1/2 z-30 flex items-center gap-1.5 bg-white text-[#131722] border border-gray-200 rounded-xl px-2.5 py-1.5 text-[11px] shadow-2xl flex-wrap">
+          {(selectedDrawing.tool_type === 'long_pos' || selectedDrawing.tool_type === 'short_pos') && (
+            <>
+              <span className="font-bold">R:R 1:</span>
+              <input
+                type="number" step="0.1" min="0.1"
+                value={(() => {
+                  const tp = selectedDrawing.tpPrice ?? selectedDrawing.p1.price, sl = selectedDrawing.slPrice ?? selectedDrawing.p1.price;
+                  const r = Math.abs(selectedDrawing.p1.price - sl);
+                  return r > 0 ? Number((Math.abs(tp - selectedDrawing.p1.price) / r).toFixed(2)) : 2;
+                })()}
+                onChange={(e) => {
+                  const ratio = Number(e.target.value);
+                  if (!isNaN(ratio) && ratio > 0) {
+                    const isL = selectedDrawing.tool_type === 'long_pos';
+                    const sl = selectedDrawing.slPrice ?? selectedDrawing.p1.price * (isL ? 0.996 : 1.004);
+                    const risk = Math.max(Math.abs(selectedDrawing.p1.price - sl), selectedDrawing.p1.price * 0.001);
+                    onUpdateDrawing({ ...selectedDrawing, tpPrice: Number((isL ? selectedDrawing.p1.price + risk * ratio : selectedDrawing.p1.price - risk * ratio).toFixed(precision)), slPrice: sl });
+                  }
+                }}
+                className="w-14 bg-gray-100 border border-gray-300 rounded px-1.5 py-0.5 font-mono font-bold"
+              />
+              {onExecuteFromTool && selectedDrawing.slPrice && selectedDrawing.tpPrice && (
+                <button onClick={() => onExecuteFromTool(selectedDrawing.tool_type === 'long_pos' ? 'LONG' : 'SHORT', selectedDrawing.slPrice!, selectedDrawing.tpPrice!)} className="px-2 py-0.5 rounded bg-[#2962ff] text-white font-bold">
+                  Place Order
+                </button>
+              )}
+            </>
+          )}
+          {DRAW_PALETTE.map((col) => (
+            <button key={col} onClick={() => onUpdateDrawing({ ...selectedDrawing, color: col })} style={{ background: col }} className="w-3.5 h-3.5 rounded-full border border-gray-300" />
+          ))}
+          <button onClick={() => onUpdateDrawing({ ...selectedDrawing, locked: !selectedDrawing.locked })} className="p-1 rounded hover:bg-gray-100">
+            {selectedDrawing.locked ? <Lock size={12} /> : <Unlock size={12} />}
+          </button>
+          <button onClick={() => onUpdateDrawing({ ...selectedDrawing, hidden: !selectedDrawing.hidden })} className="p-1 rounded hover:bg-gray-100">
+            {selectedDrawing.hidden ? <EyeOff size={12} /> : <Eye size={12} />}
+          </button>
+          <button onClick={() => { onDeleteDrawing(selectedDrawing.id); setSelectedId(null); }} className="p-1 rounded hover:bg-red-50 text-[#f23645]">
+            <Trash2 size={12} />
+          </button>
+        </div>
+      )}
+
+      {showSnapBtn && (
+        <button
+          onClick={() => {
+            const v = viewRef.current, span = Math.max(20, v.endIdx - v.startIdx);
+            v.startIdx = Math.max(0, candles.length - span + 6); v.endIdx = candles.length + 6; v.autoY = true; draw();
+          }}
+          title="Jump to latest candle"
+          className="absolute bottom-9 right-[92px] z-20 w-8 h-8 rounded-lg bg-white text-[#131722] shadow-xl flex items-center justify-center hover:bg-gray-100"
+        >
+          <ChevronsRight size={16} />
+        </button>
+      )}
+    </div>
+  );
+};

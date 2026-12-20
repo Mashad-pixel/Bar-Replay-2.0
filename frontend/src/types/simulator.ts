@@ -1,0 +1,224 @@
+export type Timeframe = '1m' | '5m' | '15m' | '30m' | '45m' | '1h' | '2h' | '4h' | '1W';
+export type UpdateInterval = 'SAME_AS_TF' | '1m' | '5m' | '15m' | '30m' | '45m' | '1h' | '2h' | '4h' | '1D';
+export type ChartType = 'CANDLES' | 'HOLLOW' | 'OHLC' | 'LINE' | 'AREA';
+export type LayoutMode = '1' | '2' | '4';
+export type SyncMode = 'SINGLE' | 'ALL_CHARTS';
+
+export type DrawingTool =
+  | 'cursor'
+  | 'trendline'
+  | 'hline'
+  | 'vline'
+  | 'ray'
+  | 'rect'
+  | 'circle'
+  | 'arrow'
+  | 'fib'
+  | 'parallel_channel'
+  | 'long_pos'
+  | 'short_pos'
+  | 'sr_zone'
+  | 'order_block'
+  | 'fvg'
+  | 'measure'
+  | 'text';
+
+export interface Candle {
+  time: number;
+  open: number;
+  high: number;
+  low: number;
+  close: number;
+  volume: number | null;
+  is_developing?: boolean;
+}
+
+export interface IndicatorConfig {
+  id: string;
+  name: string;
+  params: Record<string, number>;
+  visible: boolean;
+}
+
+export interface IndicatorOutput {
+  name: string;
+  params: Record<string, number>;
+  visible: boolean;
+  pane: 'overlay' | 'oscillator' | 'volume';
+  series: Record<string, { time: number; value: number | null }[]>;
+}
+
+export interface InstrumentSpec {
+  symbol: string;
+  display_name: string;
+  asset_category: string;
+  base_currency: string;
+  quote_currency: string;
+  price_precision: number;
+  min_price_increment: string;
+  contract_size: string;
+  trading_sessions: string;
+  spread_assumption: string;
+  commission_rate: string;
+  maintenance_margin_rate: string;
+  availability?: {
+    available: boolean;
+    bar_count: number;
+    start_ts: number | null;
+    end_ts: number | null;
+    detected_resolution_sec: number | null;
+    available_windows: string[];
+    quality?: {
+      status: string;
+      missing_gaps_count: number;
+      warnings: string[];
+    } | null;
+  };
+}
+
+export interface ReplayClock {
+  session_id: string;
+  symbol: string;
+  start_ts: number;
+  current_ts: number;
+  end_ts: number;
+  chart_timeframe: Timeframe;
+  replay_update_interval: UpdateInterval;
+  playback_speed: number;
+  status: 'IDLE' | 'SELECTING_START' | 'READY' | 'PLAYING' | 'PAUSED' | 'COMPLETED' | 'ERROR';
+  step_count: number;
+}
+
+export interface OpenPosition {
+  position_id: string;
+  symbol: string;
+  direction: 'LONG' | 'SHORT';
+  entry_price: number;
+  mark_price: number;
+  base_units: number;
+  lots: number;
+  leverage: number;
+  margin_used: number;
+  margin_mode: 'ISOLATED' | 'CROSS';
+  entry_ts: number;
+  timeframe: Timeframe;
+  stop_loss: number | null;
+  take_profit: number | null;
+  tp_projected_pnl?: number | null;
+  sl_projected_pnl?: number | null;
+  risk_reward_ratio?: number | null;
+  liquidation_price: number;
+  unrealized_pnl: number;
+}
+
+export interface PendingOrder {
+  order_id: string;
+  symbol: string;
+  direction: 'LONG' | 'SHORT';
+  order_type: 'LIMIT' | 'STOP' | 'STOP_LIMIT';
+  trigger_price: number;
+  limit_price: number | null;
+  sizing_mode: string;
+  size_value: number;
+  leverage: number;
+  margin_mode: 'ISOLATED' | 'CROSS';
+  placed_ts: number;
+  stop_loss: number | null;
+  take_profit: number | null;
+}
+
+export interface TradeRecord {
+  trade_id: string;
+  instrument: string;
+  direction: 'LONG' | 'SHORT';
+  order_type: string;
+  entry_price: number;
+  exit_price: number;
+  entry_timestamp: number;
+  exit_timestamp: number;
+  position_size: number;
+  lot_size: number;
+  leverage: number;
+  margin_used: number;
+  gross_pnl: number;
+  opening_fees: number;
+  closing_fees: number;
+  net_pnl: number;
+  return_percentage: number;
+  trade_duration: number;
+  closing_reason: string;
+  replay_date: string;
+  chart_timeframe: string;
+}
+
+export interface AnalyticsPayload {
+  account: {
+    initial_capital: number;
+    current_balance: number;
+    current_equity: number;
+    realized_pnl: number;
+    unrealized_pnl: number;
+    net_pnl: number;
+    return_percentage: number;
+    used_margin: number;
+    available_margin: number;
+    margin_level_pct: number | null;
+    total_trading_fees: number;
+  };
+  profitability: Record<string, number>;
+  quality: Record<string, number>;
+  risk: Record<string, number>;
+  visual: {
+    balance_curve: { index: number; ts: number; balance: number; drawdown_usd: number; drawdown_pct: number }[];
+    by_instrument: Record<string, number>;
+    by_timeframe: Record<string, number>;
+    by_leverage: Record<string, number>;
+  };
+}
+
+export interface MultiChartPanelState {
+  id: string;
+  symbol: string;
+  timeframe: Timeframe;
+  chart_type: ChartType;
+  replay_ts: number;
+  current_price: number | null;
+  candle_count: number;
+  warning?: string | null;
+  candles: Candle[];
+  indicators: IndicatorOutput[];
+}
+
+export interface ReplayStatePayload {
+  mode?: string;
+  clock?: ReplayClock;
+  current_price?: number | null;
+  timeframe_warning?: string | null;
+  candle_count?: number;
+  candles: Candle[];
+  indicators?: IndicatorOutput[];
+  positions?: OpenPosition[];
+  pending_orders?: PendingOrder[];
+  trades?: TradeRecord[];
+  analytics?: AnalyticsPayload;
+  can_step_backward?: boolean;
+  sync_mode?: SyncMode;
+  multi_chart_panels?: MultiChartPanelState[];
+  restored_drawings?: ChartDrawing[];
+}
+
+export interface ChartDrawing {
+  id: string;
+  instrument: string;
+  tool_type: Exclude<DrawingTool, 'cursor'>;
+  p1: { time: number; price: number };
+  p2?: { time: number; price: number };
+  p3?: { time: number; price: number };
+  tpPrice?: number;
+  slPrice?: number;
+  color: string;
+  lineWidth?: number;
+  label?: string;
+  locked?: boolean;
+  hidden?: boolean;
+}

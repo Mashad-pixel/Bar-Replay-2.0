@@ -1,0 +1,96 @@
+{
+  "instruments": [
+    {
+      "symbol": "EUR/USD",
+      "folder": "EURUSD",
+      "category": "forex",
+      "dukascopy_id": "eurusd",
+      "volume_type": "tick_volume",
+      "price_precision": 5,
+      "requires_separate_source": false
+    },
+    {
+      "symbol": "GBP/USD",
+      "folder": "GBPUSD",
+      "category": "forex",
+      "dukascopy_id": "gbpusd",
+      "volume_type": "tick_volume",
+      "price_precision": 5,
+      "requires_separate_source": false
+    },
+    {
+      "symbol": "USD/JPY",
+      "folder": "USDJPY",
+      "category": "forex",
+      "dukascopy_id": "usdjpy",
+      "volume_type": "tick_volume",
+      "price_precision": 3,
+      "requires_separate_source": false
+    },
+    {
+      "symbol": "AUD/USD",
+      "folder": "AUDUSD",
+      "category": "forex",
+      "dukascopy_id": "audusd",
+      "volume_type": "tick_volume",
+      "price_precision": 5,
+      "requires_separate_source": false
+    },
+    {
+      "symbol": "USD/CHF",
+      "folder": "USDCHF",
+      "category": "forex",
+      "dukascopy_id": "usdchf",
+      "volume_type": "tick_volume",
+      "price_precision": 5,
+      "requires_separate_source": false
+    },
+    {
+      "symbol": "NZD/USD",
+      "folder": "NZDUSD",
+      "category": "forex",
+      "dukascopy_id": "nzdusd",
+      "volume_type": "tick_volume",
+      "price_precision": 5,
+      "requires_separate_source": false
+    },
+    {
+      "symbol": "USD/INR",
+      "folder": "USDINR",
+      "category": "forex",
+      "dukascopy_id": null,
+      "volume_type": "tick_volume",
+      "price_precision": 4,
+      "requires_separate_source": true,
+      "note": "Requires a separately verified historical data provider; do not substitute another instrument."
+    },
+    {
+      "symbol": "XAU/USD",
+      "folder": "XAUUSD",
+      "category": "metals",
+      "dukascopy_id": "xauusd",
+      "volume_type": "tick_volume",
+      "price_precision": 2,
+      "requires_separate_source": false
+    },
+    {
+      "symbol": "XAG/USD",
+      "folder": "XAGUSD",
+      "category": "metals",
+      "dukascopy_id": "xagusd",
+      "volume_type": "tick_volume",
+      "price_precision": 3,
+      "requires_separate_source": false
+    },
+    {
+      "symbol": "USOIL",
+      "folder": "USOIL",
+      "category": "commodities",
+      "dukascopy_id": "lightcmdusd",
+      "volume_type": "tick_volume",
+      "price_precision": 3,
+      "requires_separate_source": false,
+      "note": "Verify WTI/USOIL contract feed before commercial use."
+    }
+  ]
+}
