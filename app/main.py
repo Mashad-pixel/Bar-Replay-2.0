@@ -1,19 +1,52 @@
+import asyncio
+import logging
 import mimetypes
+from contextlib import asynccontextmanager
 from pathlib import Path
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
+from starlette.concurrency import run_in_threadpool
 
 mimetypes.add_type("application/javascript", ".js")
 mimetypes.add_type("text/css", ".css")
 from fastapi.staticfiles import StaticFiles
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.middleware.gzip import GZipMiddleware
-from .core.config import ALLOWED_ORIGINS
+from .core.config import ALLOWED_ORIGINS, AUTOSAVE_INTERVAL_SEC, REQUIRE_AUTH
+from .api.dependencies import persist_all, persist_user, repo
 from .api.routes import auth, market_data, replay, trading, workspace
+
+log = logging.getLogger("replaydesk.persistence")
+
+
+async def _autosave_loop():
+    while True:
+        await asyncio.sleep(AUTOSAVE_INTERVAL_SEC)
+        try:
+            await asyncio.to_thread(persist_all)
+        except Exception:
+            log.exception("Autosave loop error")
+
+
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
+    try:
+        repo.purge_expired_tokens()
+        repo.purge_stale_state()
+    except Exception:
+        log.exception("Retention cleanup failed")
+    task = asyncio.create_task(_autosave_loop())
+    try:
+        yield
+    finally:
+        task.cancel()
+        await asyncio.to_thread(persist_all, True)
+
 
 app = FastAPI(
     title="ReplayDesk API",
     version="7.0.0",
     description="Modular Historical Market Replay & Leveraged Paper Trading Simulator API",
+    lifespan=lifespan,
 )
 
 app.add_middleware(GZipMiddleware, minimum_size=1000)
@@ -30,6 +63,23 @@ app.include_router(market_data.router)
 app.include_router(replay.router)
 app.include_router(trading.router)
 app.include_router(workspace.router)
+
+
+# Trades, orders, positions and account resets are saved the moment they happen (not just on the 5s autosave tick).
+_SAVE_NOW_PREFIXES = ("/api/orders", "/api/positions", "/api/account")
+
+
+@app.middleware("http")
+async def save_after_trading_changes(request: Request, call_next):
+    response = await call_next(request)
+    if request.method in ("POST", "PATCH", "PUT", "DELETE") and request.url.path.startswith(_SAVE_NOW_PREFIXES) and response.status_code < 400:
+        try:
+            uid = repo.resolve_user(request.headers.get("x-auth-token"), require_auth=REQUIRE_AUTH)
+            if uid:
+                await run_in_threadpool(persist_user, uid)
+        except Exception:
+            log.exception("Immediate save failed")
+    return response
 
 
 @app.get("/api/health")

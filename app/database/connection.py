@@ -1,8 +1,15 @@
 import sqlite3
 from contextlib import contextmanager
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from ..core import config
 from .models import SCHEMA_STATEMENTS
+
+
+def cutoff_param(days: int):
+    """UTC timestamp `days` ago, in the format the active database compares against CURRENT_TIMESTAMP."""
+    dt = datetime.now(timezone.utc).replace(tzinfo=None) - timedelta(days=days)
+    return dt if config.is_postgres() else dt.strftime("%Y-%m-%d %H:%M:%S")
 
 
 def adapt_sql(sql: str) -> str:

@@ -42,6 +42,11 @@ SCHEMA_STATEMENTS = [
         lessons TEXT,
         created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
     )""",
+    """CREATE TABLE IF NOT EXISTS user_state (
+        user_id TEXT PRIMARY KEY,
+        state_json TEXT NOT NULL,
+        updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+    )""",
     "CREATE INDEX IF NOT EXISTS idx_drawings_user_inst ON chart_drawings(user_id, instrument)",
     "CREATE INDEX IF NOT EXISTS idx_sessions_user ON replay_sessions(user_id)",
     "CREATE INDEX IF NOT EXISTS idx_notes_user_session ON strategy_notes(user_id, session_id)",

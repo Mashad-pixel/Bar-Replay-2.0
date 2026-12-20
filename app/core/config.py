@@ -8,6 +8,15 @@ DATA_DIR.mkdir(parents=True, exist_ok=True)
 DB_PATH = Path(os.environ.get("REPLAYDESK_DB_PATH", BASE_DIR / "replaydesk_master.db"))
 DATABASE_URL = os.environ.get("DATABASE_URL", "").strip()
 
+# User data retention: logins, paper accounts, positions, trades, sessions, drawings and notes are kept for at
+# least 10 days (the floor can never be configured lower). Default is 30 days of inactivity.
+MIN_RETENTION_DAYS = 10
+try:
+    RETENTION_DAYS = max(MIN_RETENTION_DAYS, int(os.environ.get("REPLAYDESK_RETENTION_DAYS", "30")))
+except ValueError:
+    RETENTION_DAYS = 30
+AUTOSAVE_INTERVAL_SEC = 5
+
 REQUIRE_AUTH = os.environ.get("REQUIRE_AUTH", "false").strip().lower() in ("1", "true", "yes")
 _raw_origins = os.environ.get(
     "ALLOWED_ORIGINS",

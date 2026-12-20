@@ -1,7 +1,8 @@
 import secrets
 from typing import Optional
+from ...core import config
 from ...core.security import generate_token, hash_password, verify_password
-from ..connection import adapt_sql, db_transaction
+from ..connection import adapt_sql, cutoff_param, db_transaction
 
 
 class UserRepository:
@@ -27,7 +28,10 @@ class UserRepository:
     def resolve_user(self, token: Optional[str], require_auth: bool = False) -> Optional[str]:
         if token:
             with db_transaction() as cur:
-                cur.execute(adapt_sql("SELECT user_id FROM auth_sessions WHERE token = ?"), (token,))
+                cur.execute(
+                    adapt_sql("SELECT user_id FROM auth_sessions WHERE token = ? AND created_at >= ?"),
+                    (token, cutoff_param(config.RETENTION_DAYS)),
+                )
                 row = cur.fetchone()
                 if row:
                     return row["user_id"]
@@ -40,11 +44,19 @@ class UserRepository:
             return None
         with db_transaction() as cur:
             cur.execute(
-                adapt_sql("SELECT u.user_id, u.username FROM auth_sessions s JOIN users u ON s.user_id = u.user_id WHERE s.token = ?"),
-                (token,),
+                adapt_sql(
+                    "SELECT u.user_id, u.username FROM auth_sessions s JOIN users u ON s.user_id = u.user_id "
+                    "WHERE s.token = ? AND s.created_at >= ?"
+                ),
+                (token, cutoff_param(config.RETENTION_DAYS)),
             )
             row = cur.fetchone()
             return dict(row) if row else None
+
+    def purge_expired_tokens(self) -> None:
+        """Drops logins older than the retention window (never less than 10 days)."""
+        with db_transaction() as cur:
+            cur.execute(adapt_sql("DELETE FROM auth_sessions WHERE created_at < ?"), (cutoff_param(config.RETENTION_DAYS),))
 
     def revoke_token(self, token: str):
         with db_transaction() as cur:

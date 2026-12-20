@@ -189,7 +189,30 @@ export default function App() {
     api.listSupportedIndicators().then((r) => setSupportedInds(r.indicators)).catch(() => {});
     api.listSessions().then(setSessions).catch(() => {});
     api.listNotes().then(setNotes).catch(() => {});
-    initReplay('XAU/USD', 'LATEST');
+    // Resume the saved workspace (account, open positions, orders, trades, replay position) instead of resetting it.
+    (async () => {
+      try {
+        const saved = await api.getState();
+        const clk = saved.clock;
+        if (clk && saved.candles && saved.candles.length > 0) {
+          setSymbol(clk.symbol);
+          setTimeframe(clk.chart_timeframe);
+          setUpdateInterval(clk.replay_update_interval);
+          setSpeed(clk.playback_speed);
+          setState(saved);
+          setDrawings(loadSavedDrawings(clk.symbol));
+          if (saved.is_live) {
+            setLiveMode(true);
+          } else if (clk.current_ts < clk.end_ts && clk.status !== 'COMPLETED') {
+            setShowReplayBar(true);
+          }
+          return;
+        }
+      } catch {
+        // backend not reachable yet: fall through to the normal start
+      }
+      initReplay('XAU/USD', 'LATEST');
+    })();
   }, []);
 
   useEffect(() => {

@@ -684,6 +684,34 @@ class ReplayEngine:
             "multi_chart_panels": self.get_multi_chart_state() if len(self.sync_charts) > 1 else [],
         }
 
+    def export_persistent_blob(self) -> Optional[dict]:
+        """Autosave payload: paper account, positions, orders, trades, replay cursor. None if nothing to save yet."""
+        if self.clock is None:
+            return None
+        blob = self.export_session_blob()
+        blob.pop("multi_chart_panels", None)
+        blob["was_live"] = bool(self.is_live)
+        return blob
+
+    def restore_persistent_blob(self, blob: dict) -> None:
+        """
+        Reloads an autosaved workspace after a restart. The paper account always comes back. The replay cursor
+        comes back too, paused, unless the user was on the live chart (live has no fixed cursor to resume).
+        """
+        if blob.get("was_live"):
+            self.trading = PaperTradingEngine.from_snapshot(blob["trading"])
+            self.mark_prices = {k: Decimal(v) for k, v in blob.get("mark_prices", {}).items()}
+        else:
+            self._restore_snapshot(blob)
+            if self.clock is not None and self.clock.status == ReplayStatus.PLAYING:
+                self.clock.status = ReplayStatus.PAUSED
+        self.active_indicators = list(blob.get("active_indicators", []))
+        self.sync_charts = list(blob.get("sync_charts", []))
+        self.sync_mode = blob.get("sync_mode", "SINGLE")
+        self.is_live = False
+        self.live_meta = None
+        self.history_stack.clear()
+
     def restore_session_blob(self, blob: dict) -> dict:
         self.is_live = False
         self.live_meta = None
