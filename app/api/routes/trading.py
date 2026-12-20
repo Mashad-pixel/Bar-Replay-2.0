@@ -62,8 +62,9 @@ def modify_order(order_id: str, req: PendingOrderModifyReq, uid: str = Depends(r
             take_profit=Decimal(str(req.take_profit)) if req.take_profit is not None else None,
         )
         return _fast_json(eng.get_state_payload())
-    except Exception as exc:
-        raise HTTPException(status_code=400, detail=str(exc))
+    except ValueError as exc:
+        status = 404 if "not found" in str(exc).lower() else 400
+        raise HTTPException(status_code=status, detail=str(exc))
 
 
 @router.delete("/orders/{order_id}")
@@ -90,8 +91,9 @@ def modify_position(position_id: str, req: PositionModifyReq, uid: str = Depends
             breakeven=req.breakeven,
         )
         return _fast_json(eng.get_state_payload())
-    except Exception as exc:
-        raise HTTPException(status_code=404, detail=str(exc))
+    except ValueError as exc:
+        status = 404 if "not found" in str(exc).lower() else 400
+        raise HTTPException(status_code=status, detail=str(exc))
 
 
 @router.post("/positions/{position_id}/close")
@@ -103,11 +105,14 @@ def close_position(position_id: str, req: PositionCloseReq, uid: str = Depends(r
     if not pos:
         raise HTTPException(status_code=404, detail="Position not found")
     mark = eng.mark_prices.get(pos.symbol, pos.entry_price)
-    trade = eng.trading.close_position(
-        position_id, exit_mark_price=mark, replay_ts=eng.clock.current_ts,
-        close_fraction=Decimal(str(req.fraction)), session_id=eng.clock.session_id,
-        update_interval=eng.clock.replay_update_interval,
-    )
+    try:
+        trade = eng.trading.close_position(
+            position_id, exit_mark_price=mark, replay_ts=eng.clock.current_ts,
+            close_fraction=Decimal(str(req.fraction)), session_id=eng.clock.session_id,
+            update_interval=eng.clock.replay_update_interval,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
     return _fast_json({"trade": trade.to_dict(), "state": eng.get_state_payload()})
 
 

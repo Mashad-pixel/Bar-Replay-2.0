@@ -7,7 +7,7 @@ import pandas as pd
 
 from ..market_data.instruments import get_instrument
 from ..market_data.data_provider import MarketDataStore, HISTORY_WINDOW_SECONDS
-from .candle_aggregation import aggregate_candles_strict, SUPPORTED_TIMEFRAMES
+from .candle_aggregation import aggregate_candles_strict, bucket_start_ts, SUPPORTED_TIMEFRAMES
 from ..indicators.indicator_engine import compute_indicator
 from .replay_clock import ReplayClockState, ReplayStatus
 from ..trading.trading_engine import PaperTradingEngine
@@ -15,6 +15,19 @@ from ..trading.trading_engine import PaperTradingEngine
 D = lambda x: Decimal(str(x))
 
 DEFAULT_MAX_CHART_BARS = 250_000
+
+
+def _rewind_notice(info: dict) -> Optional[str]:
+    parts = []
+    if info["cleared_positions"]:
+        parts.append(f"{info['cleared_positions']} open position(s)")
+    if info["cleared_pending_orders"]:
+        parts.append(f"{info['cleared_pending_orders']} pending order(s)")
+    if info["removed_trades"]:
+        parts.append(f"{info['removed_trades']} trade(s) that closed after this bar")
+    if not parts:
+        return None
+    return "Moved to a different point in time. Cleared " + ", ".join(parts) + "."
 
 
 class ReplayEngine:
@@ -39,6 +52,7 @@ class ReplayEngine:
         self.max_history_depth: int = 500
         self.sync_charts: List[Dict[str, str]] = []
         self.sync_mode: str = "SINGLE"
+        self.notice: Optional[str] = None
 
     def _push_snapshot(self):
         if self.clock is None:
@@ -109,6 +123,8 @@ class ReplayEngine:
 
         # Resolve exact starting bar timestamp
         mode_u = mode.strip().upper()
+        if mode_u == "SELECT_BAR" and start_ts is None:
+            raise ValueError("Select Bar needs a chart bar to start from.")
         if mode_u == "FIRST_DAY":
             idx = int(np.searchsorted(times, eff_start, side="left"))
             chosen_ts = int(times[min(idx, len(times) - 1)])
@@ -147,12 +163,17 @@ class ReplayEngine:
                 idx = max(min_i, min(idx, len(times) - 1))
                 chosen_ts = int(times[idx])
 
+        prev_clock = self.clock
+        self.notice = None
         if reset_account:
             self.trading = PaperTradingEngine(
                 initial_capital=self.trading.account.initial_capital,
                 account_name=self.trading.account.name,
                 slippage_bps=self.trading.slippage_bps,
             )
+        elif prev_clock is not None and (prev_clock.symbol != spec.symbol or prev_clock.current_ts != chosen_ts):
+            # Jumping to another bar starts a new timeline: positions/orders from the old one are invalid.
+            self.notice = _rewind_notice(self.trading.rewind_to(chosen_ts))
         self.history_stack.clear()
 
         self.clock = ReplayClockState(
@@ -171,7 +192,10 @@ class ReplayEngine:
         if not vis.empty:
             self.mark_prices[spec.symbol] = D(vis["close"].iloc[-1])
 
-        return self.get_state_payload()
+        payload = self.get_state_payload()
+        if self.notice:
+            payload["notice"] = self.notice
+        return payload
 
     def play(self, delta_only: bool = False) -> dict:
         if self.clock is None:
@@ -199,18 +223,26 @@ class ReplayEngine:
         self.clock.set_timeframe(new_timeframe)
         tf_min_ts, tf_max_ts = self.data_store.get_timeframe_bounds(self.clock.symbol, new_timeframe)
         note = None
+        rewind_notice = None
         if new_timeframe in ("1m", "5m") and self.clock.current_ts < tf_min_ts:
             df = self.data_store.load_bars(self.clock.symbol)
             times = df["time"].to_numpy(dtype=np.int64)
             target = min(tf_max_ts, tf_min_ts + 7 * 86400)
             idx = int(np.searchsorted(times, target, side="right")) - 1
             min_i = int(np.searchsorted(times, tf_min_ts, side="left"))
+            old_ts = self.clock.current_ts
             self.clock.current_ts = int(times[max(min_i, min(idx, len(times) - 1))])
             self.clock.end_ts = max(self.clock.end_ts, tf_max_ts)
+            if self.clock.current_ts != old_ts:
+                rewind_notice = _rewind_notice(self.trading.rewind_to(self.clock.current_ts))
+            else:
+                rewind_notice = None
             note = f"{new_timeframe} timeframe is limited to 6 months of historical data; moved cursor into 6M window."
         payload = self.get_state_payload()
         if note and not payload.get("timeframe_warning"):
             payload["timeframe_warning"] = note
+        if rewind_notice:
+            payload["notice"] = rewind_notice
         return payload
 
     def set_update_interval(self, interval: str, delta_only: bool = False) -> dict:
@@ -295,7 +327,7 @@ class ReplayEngine:
         if new_ts >= self.clock.end_ts or next_idx >= len(times) - 1:
             self.clock.status = ReplayStatus.COMPLETED
 
-        payload = self.get_state_payload(delta_only=delta_only)
+        payload = self.get_state_payload(delta_only=delta_only, since_ts=prev_ts)
         payload["newly_closed_trades"] = triggered_trades
         return payload
 
@@ -351,7 +383,7 @@ class ReplayEngine:
             })
         return out
 
-    def get_state_payload(self, max_bars: int = DEFAULT_MAX_CHART_BARS, delta_only: bool = False) -> dict:
+    def get_state_payload(self, max_bars: int = DEFAULT_MAX_CHART_BARS, delta_only: bool = False, since_ts: Optional[int] = None) -> dict:
         if self.clock is None:
             return {"status": ReplayStatus.IDLE.value, "candles": []}
 
@@ -360,21 +392,36 @@ class ReplayEngine:
         vis = self.data_store.get_bars_for_timeframe(self.clock.symbol, tf, self.clock.current_ts)
 
         if delta_only and not vis.empty:
-            # Slice recent tail (enough for indicator warmup + developing candle update) for <5ms live stepping
+            # Slice recent tail (enough for indicator warmup + developing candle update).
+            # When a step is given, the delta must carry every candle changed since that step,
+            # otherwise a step larger than the tail leaves gaps in the client's chart.
             warmup_sec = max(tf_sec * 250, 7 * 86400)
             min_tail_ts = self.clock.current_ts - warmup_sec
+            cutoff = bucket_start_ts(int(since_ts), tf) if since_ts is not None else None
+            tail_max = 300
+            if cutoff is not None:
+                min_tail_ts = min(min_tail_ts, cutoff - tf_sec * 250)
+                span_bars = max(0, int((bucket_start_ts(self.clock.current_ts, tf) - cutoff) // tf_sec)) + 1
+                tail_max = max(300, span_bars + 250)
             v_times = vis["time"].to_numpy(dtype=np.int64)
             tail_start = int(np.searchsorted(v_times, min_tail_ts, side="left"))
             vis_tail = vis.iloc[tail_start:]
-            tail_candles, tf_warning = aggregate_candles_strict(vis_tail, tf, self.clock.current_ts, max_bars=300)
+            tail_candles, tf_warning = aggregate_candles_strict(vis_tail, tf, self.clock.current_ts, max_bars=tail_max)
             current_price = tail_candles[-1]["close"] if tail_candles else None
             if current_price is not None:
                 self.mark_prices[self.clock.symbol] = D(current_price)
 
+            if cutoff is not None:
+                candles_delta = [c for c in tail_candles if c["time"] >= cutoff] or tail_candles[-1:]
+                series_cutoff = cutoff
+            else:
+                candles_delta = tail_candles[-12:]
+                series_cutoff = candles_delta[0]["time"] if candles_delta else 0
+
             indicators_delta = []
             for cfg in self.active_indicators:
                 ind_res = compute_indicator(tail_candles, cfg["name"], cfg.get("params", {}), visible=bool(cfg.get("visible", True)))
-                ind_res["series"] = {k: pts[-12:] for k, pts in ind_res["series"].items()}
+                ind_res["series"] = {k: [pt for pt in pts if pt["time"] >= series_cutoff] for k, pts in ind_res["series"].items()}
                 indicators_delta.append(ind_res)
 
             return {
@@ -384,7 +431,7 @@ class ReplayEngine:
                 "current_price": current_price,
                 "timeframe_warning": tf_warning,
                 "candles": [],
-                "candles_delta": tail_candles[-12:],
+                "candles_delta": candles_delta,
                 "indicators_delta": indicators_delta,
                 "positions": [p.to_dict(self.mark_prices.get(p.symbol, p.entry_price)) for p in self.trading.positions],
                 "pending_orders": [o.to_dict() for o in self.trading.pending_orders],

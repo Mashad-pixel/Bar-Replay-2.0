@@ -86,6 +86,32 @@ class TradingAccount:
             )
         )
 
+    def rebuild_from_trades(self, trades) -> None:
+        """
+        Rebuild balance and ledger from the closed trades that remain valid.
+
+        Used when the replay cursor jumps to a new point in time. Open positions from the old
+        timeline are discarded, so their opening fees must not stay charged, and the balance must
+        equal initial capital plus the net result of the trades that still exist.
+        Each trade contributes exactly its net_pnl: opening fee, gross P&L and closing fee.
+        """
+        events = []
+        for seq, t in enumerate(trades):
+            opening = D(t.opening_fees)
+            closing = D(t.closing_fees)
+            if opening != 0:
+                events.append((int(t.entry_timestamp), 0, seq, "OPENING_FEE", -opening, t.trade_id, f"Open {t.direction} {t.instrument}"))
+            events.append((int(t.exit_timestamp), 1, seq, "REALIZED_PNL", D(t.gross_pnl), t.trade_id, f"Close {t.instrument}"))
+            if closing != 0:
+                events.append((int(t.exit_timestamp), 2, seq, "CLOSING_FEE", -closing, t.trade_id, f"Closing fee {t.instrument}"))
+        events.sort(key=lambda e: (e[0], e[1], e[2]))
+
+        initial_entry = self.ledger[0]
+        self.current_balance = self._initial_capital
+        self.ledger = [initial_entry]
+        for ts, _order, _seq, event_type, amount, ref_id, note in events:
+            self.record_ledger(ts, event_type, amount, ref_id, note)
+
     def snapshot(self) -> dict:
         return {
             "account_id": self.account_id,

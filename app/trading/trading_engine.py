@@ -16,6 +16,36 @@ from ..analytics.performance import compute_performance_analytics
 D = lambda x: Decimal(str(x))
 
 
+def validate_protective_levels(
+    direction: str,
+    reference: Decimal,
+    stop_loss: Optional[Decimal],
+    take_profit: Optional[Decimal],
+) -> None:
+    """
+    A LONG needs stop-loss below and take-profit above the reference price; a SHORT is the reverse.
+    Without this check a wrong-side stop fires on the next bar and records a fake exit.
+    """
+    d = direction.strip().upper()
+    ref = D(reference)
+    if stop_loss is not None:
+        sl = D(stop_loss)
+        if sl <= 0:
+            raise ValueError("Stop-loss must be a positive price.")
+        if d == "LONG" and sl >= ref:
+            raise ValueError(f"LONG stop-loss {sl} must be below the entry price {ref}.")
+        if d == "SHORT" and sl <= ref:
+            raise ValueError(f"SHORT stop-loss {sl} must be above the entry price {ref}.")
+    if take_profit is not None:
+        tp = D(take_profit)
+        if tp <= 0:
+            raise ValueError("Take-profit must be a positive price.")
+        if d == "LONG" and tp <= ref:
+            raise ValueError(f"LONG take-profit {tp} must be above the entry price {ref}.")
+        if d == "SHORT" and tp >= ref:
+            raise ValueError(f"SHORT take-profit {tp} must be below the entry price {ref}.")
+
+
 class PaperTradingEngine:
     """
     Deterministic, Decimal-accurate Paper Trading Engine.
@@ -86,6 +116,11 @@ class PaperTradingEngine:
             raise ValueError("margin_mode must be ISOLATED or CROSS")
 
         if order_type == "MARKET":
+            validate_protective_levels(
+                direction, D(mark_price),
+                D(stop_loss) if stop_loss is not None else None,
+                D(take_profit) if take_profit is not None else None,
+            )
             pos = self._open_position(
                 symbol=spec.symbol,
                 direction=direction,
@@ -111,6 +146,14 @@ class PaperTradingEngine:
 
         # Validate sizing & leverage up front
         resolve_position_sizing(spec, D(trigger_price), D(leverage), sizing_mode, D(size_value))
+        if trailing_stop_distance is not None and D(trailing_stop_distance) <= 0:
+            raise ValueError("Trailing stop distance must be positive.")
+        ref_price = D(limit_price) if order_type == "STOP_LIMIT" else D(trigger_price)
+        validate_protective_levels(
+            direction, ref_price,
+            D(stop_loss) if stop_loss is not None else None,
+            D(take_profit) if take_profit is not None else None,
+        )
 
         pending = PendingOrder(
             order_id=f"ORD-{uuid.uuid4().hex[:8].upper()}",
@@ -152,6 +195,8 @@ class PaperTradingEngine:
             if D(limit_price) <= 0:
                 raise ValueError("limit_price must be positive")
             order.limit_price = D(limit_price)
+        ref_price = order.limit_price if (order.order_type == "STOP_LIMIT" and order.limit_price is not None) else order.trigger_price
+        validate_protective_levels(order.direction, ref_price, stop_loss, take_profit)
         if stop_loss is not None:
             order.stop_loss = D(stop_loss)
         if take_profit is not None:
@@ -181,6 +226,12 @@ class PaperTradingEngine:
         pos = next((p for p in self.positions if p.position_id == position_id), None)
         if pos is None:
             raise ValueError(f"Position not found: {position_id}")
+        validate_protective_levels(
+            pos.direction,
+            pos.entry_price,
+            None if (clear_stop_loss or stop_loss is None) else stop_loss,
+            None if (clear_take_profit or take_profit is None) else take_profit,
+        )
         if breakeven:
             pos.move_to_breakeven()
         if clear_stop_loss:
@@ -539,6 +590,31 @@ class PaperTradingEngine:
                         self.close_position(p.position_id, exit_px, ts, "SIMULATED_CROSS_LIQUIDATION", session_id=session_id, update_interval=update_interval, apply_exit_costs=False)
                     )
         return closed
+
+    def rewind_to(self, cursor_ts: int) -> dict:
+        """
+        Make the account consistent with a replay cursor that jumped to cursor_ts.
+
+        Open positions and pending orders belong to the previous timeline. The bars between their
+        entry and the new cursor were never evaluated, so they cannot be carried over and are cleared.
+        Closed trades are kept only if they finished at or before cursor_ts; trades that closed after
+        the new cursor did not happen yet on this timeline and are removed. Balance and ledger are
+        rebuilt from the surviving trades.
+        """
+        cursor = int(cursor_ts)
+        cleared_positions = len(self.positions)
+        cleared_pending = len(self.pending_orders)
+        removed_trades = [t for t in self.trades if int(t.exit_timestamp) > cursor]
+        self.trades = [t for t in self.trades if int(t.exit_timestamp) <= cursor]
+        self.positions = []
+        self.pending_orders = []
+        self.cancelled_orders = [o for o in self.cancelled_orders if int(o.placed_ts) <= cursor]
+        self.account.rebuild_from_trades(self.trades)
+        return {
+            "cleared_positions": cleared_positions,
+            "cleared_pending_orders": cleared_pending,
+            "removed_trades": len(removed_trades),
+        }
 
     def analytics(self, mark_prices: Dict[str, Decimal]) -> dict:
         return compute_performance_analytics(
