@@ -36,11 +36,11 @@ interface Props {
   onClose: () => void;
 }
 
-const iconBtn = 'h-7 w-7 flex items-center justify-center rounded-md text-[#cbd5e1] hover:bg-[#1e2636] disabled:opacity-30 transition';
-const textBtn = 'h-7 px-2 rounded-md text-[#cbd5e1] hover:bg-[#1e2636] whitespace-nowrap transition';
-const field = 'h-7 rounded-md border border-[#2c3548] bg-[#0c0f14] px-1.5 text-[11px] text-white outline-none';
-const sep = 'h-4 w-px bg-[#2c3548] mx-1 shrink-0';
-const sepDesktop = 'hidden sm:block h-4 w-px bg-[#2c3548] mx-1 shrink-0';
+const iconBtn = 'h-6 w-6 flex items-center justify-center rounded text-[#cbd5e1] hover:bg-[#1e2636] disabled:opacity-30 transition';
+const textBtn = 'h-6 px-1.5 rounded text-[#cbd5e1] hover:bg-[#1e2636] whitespace-nowrap transition';
+const field = 'h-6 rounded border border-[#252e40] bg-[#0c0f14] px-1 text-[10.5px] text-white outline-none';
+const sep = 'h-3.5 w-px bg-[#252e40] mx-0.5 shrink-0';
+const sepDesktop = 'hidden sm:block h-3.5 w-px bg-[#252e40] mx-0.5 shrink-0';
 
 export const ReplayBar: React.FC<Props> = ({
   visible, isPlaying, cutMode, canStepBack, speed, timeframe, candleCount, rangeWindow, updateInterval, currentTs,
@@ -55,14 +55,14 @@ export const ReplayBar: React.FC<Props> = ({
   const currentDate = currentTs ? new Date(currentTs * 1000).toISOString().slice(0, 10) : maxDate ?? '';
 
   return (
-    <div className="shrink-0 flex items-center gap-1 h-11 px-3 border-b border-[#1e2636] bg-[#0c1018] text-[11px] overflow-x-auto [scrollbar-width:none]">
+    <div className="shrink-0 flex items-center gap-1 h-8 px-2 border-b border-[#1e2636] bg-[#0c1018] text-[10.5px] overflow-x-auto [scrollbar-width:none]">
       <button
         type="button"
         onClick={onStartSelectBar}
-        className={`h-7 px-2.5 rounded-md flex items-center gap-1.5 whitespace-nowrap font-semibold ${cutMode ? 'bg-[#2962ff] text-white' : 'bg-[#1e2636] text-white hover:bg-[#2a3449]'}`}
+        className={`h-6 px-2 rounded flex items-center gap-1 whitespace-nowrap font-semibold ${cutMode ? 'bg-[#2962ff] text-white' : 'bg-[#1e2636] text-white hover:bg-[#2a3449]'}`}
         title="Click a candle to start Bar Replay from it"
       >
-        <Scissors size={12} /> Select Bar
+        <Scissors size={11} /> Cut
       </button>
       <button type="button" onClick={onFirstDay} className={`${textBtn} hidden sm:block`} title="Start from the first available bar">First Day</button>
       <button type="button" onClick={onFullHistory} className={textBtn} title="Show full history up to the latest bar">Full History</button>
@@ -91,10 +91,10 @@ export const ReplayBar: React.FC<Props> = ({
       <button
         type="button"
         onClick={onTogglePlay}
-        className="h-7 px-3 rounded-md bg-[#2962ff] hover:bg-[#1e53e5] text-white font-semibold flex items-center gap-1.5 whitespace-nowrap"
+        className="h-6 px-2 rounded bg-[#2962ff] hover:bg-[#1e53e5] text-white font-semibold flex items-center gap-1 whitespace-nowrap"
         title="Play / Pause (Shift+Down)"
       >
-        {isPlaying ? <Pause size={12} /> : <Play size={12} />}
+        {isPlaying ? <Pause size={11} /> : <Play size={11} />}
         {isPlaying ? 'Pause' : 'Play'}
       </button>
       <button type="button" onClick={onStepForward} className={iconBtn} title="Step forward (Shift+Right)">

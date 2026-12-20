@@ -1,5 +1,5 @@
 import React from 'react';
-import { GripVertical, TrendingUp, AlignJustify, ArrowUpSquare, ArrowDownSquare, Square, LineChart } from 'lucide-react';
+import { GripVertical, TrendingUp, AlignJustify, ArrowUpSquare, ArrowDownSquare, Square, MousePointer2 } from 'lucide-react';
 import { DrawingTool } from '../../../types/simulator';
 
 interface Props {
@@ -13,30 +13,35 @@ interface Props {
 export const FloatingDrawingPill: React.FC<Props> = ({ visible, pos, activeTool, onMove, onSelectTool }) => {
   if (!visible) return null;
   const tools: [DrawingTool, string, React.ReactNode][] = [
-    ['trendline', 'Trendline', <TrendingUp size={16} />],
-    ['fib', 'Fibonacci', <AlignJustify size={16} />],
-    ['long_pos', 'Long Position (R:R)', <ArrowUpSquare size={16} />],
-    ['short_pos', 'Short Position (R:R)', <ArrowDownSquare size={16} />],
-    ['rect', 'Rectangle / Zone', <Square size={16} />],
-    ['cursor', 'Cursor / Pan', <LineChart size={16} />],
+    ['cursor', 'Cursor / Pan', <MousePointer2 size={13} />],
+    ['trendline', 'Trendline', <TrendingUp size={13} />],
+    ['fib', 'Fibonacci', <AlignJustify size={13} />],
+    ['long_pos', 'Long Position (R:R)', <ArrowUpSquare size={13} />],
+    ['short_pos', 'Short Position (R:R)', <ArrowDownSquare size={13} />],
+    ['rect', 'Rectangle / Zone', <Square size={13} />],
   ];
   return (
-    <div style={{ left: pos.x, top: pos.y }} className="absolute z-30 flex items-center gap-1 bg-white text-[#131722] rounded-xl px-2 py-1.5 shadow-[0_8px_28px_rgba(0,0,0,0.55)]">
+    <div style={{ left: pos.x, top: pos.y }} className="absolute z-30 flex items-center gap-0.5 bg-[#131823]/90 backdrop-blur border border-[#283144] text-[#cbd5e1] rounded-lg px-1 py-0.5 shadow-lg">
       <div
         onPointerDown={(e) => {
           const sx = e.clientX - pos.x, sy = e.clientY - pos.y;
-          const move = (ev: PointerEvent) => onMove({ x: Math.max(8, ev.clientX - sx), y: Math.max(8, ev.clientY - sy) });
+          const move = (ev: PointerEvent) => onMove({ x: Math.max(6, ev.clientX - sx), y: Math.max(6, ev.clientY - sy) });
           const up = () => { window.removeEventListener('pointermove', move); window.removeEventListener('pointerup', up); };
           window.addEventListener('pointermove', move);
           window.addEventListener('pointerup', up);
         }}
-        className="cursor-grab text-gray-400 pr-0.5"
+        className="cursor-grab text-[#64748b] hover:text-white px-0.5"
         title="Drag toolbar"
       >
-        <GripVertical size={15} />
+        <GripVertical size={12} />
       </div>
       {tools.map(([id, title, icon]) => (
-        <button key={id} onClick={() => onSelectTool(id)} title={title} className={`p-1.5 rounded-lg transition ${activeTool === id ? 'bg-[#2962ff] text-white' : 'hover:bg-gray-100 text-[#131722]'}`}>
+        <button
+          key={id}
+          onClick={() => onSelectTool(id)}
+          title={title}
+          className={`w-6 h-6 flex items-center justify-center rounded transition ${activeTool === id ? 'bg-[#2962ff] text-white' : 'hover:bg-[#1e2636] text-[#94a3b8] hover:text-white'}`}
+        >
           {icon}
         </button>
       ))}

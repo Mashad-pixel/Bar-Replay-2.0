@@ -7,7 +7,7 @@ import { api, mergeReplayState } from '../services/api/client';
 import { CandlestickChart } from '../features/chart/components/CandlestickChart';
 import { FloatingDrawingPill } from '../features/drawings/components/FloatingDrawingPill';
 import { ReplayBar } from '../features/replay/components/ReplayBar';
-import { OrderTicketDrawer } from '../features/trading/components/OrderTicketDrawer';
+import { OrderTicketDrawer, TicketSizingMode } from '../features/trading/components/OrderTicketDrawer';
 import { WatchlistView } from '../features/watchlist/components/WatchlistView';
 import { ExploreView } from '../features/explore/components/ExploreView';
 import { JournalView } from '../features/journal/components/JournalView';
@@ -79,7 +79,7 @@ export default function App() {
   const [redoStack, setRedoStack] = useState<ChartDrawing[]>([]);
   const [activeTool, setActiveTool] = useState<DrawingTool>('cursor');
   const [showFavPill, setShowFavPill] = useState(true);
-  const [pillPos, setPillPos] = useState({ x: 84, y: 74 });
+  const [pillPos, setPillPos] = useState({ x: 12, y: 62 });
   const [showOhlcOverlay, setShowOhlcOverlay] = useState(false);
 
   const [supportedInds, setSupportedInds] = useState<string[]>([]);
@@ -94,7 +94,8 @@ export default function App() {
   const [showTfMenu, setShowTfMenu] = useState(false);
   const [orderOpen, setOrderOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
-  const [margin, setMargin] = useState('1000');
+  const [sizeValue, setSizeValue] = useState('0.10');
+  const [sizingMode, setSizingMode] = useState<TicketSizingMode>('LOTS');
   const [leverage, setLeverage] = useState('100');
 
   const [dockOpen, setDockOpen] = useState(false);
@@ -346,12 +347,13 @@ export default function App() {
   const placeQuick = async (direction: 'LONG' | 'SHORT', sl?: number, tp?: number) => {
     try {
       setErrorMsg(null);
+      const fallback = sizingMode === 'LOTS' ? 0.1 : 10;
       const res = await api.placeOrder({
         symbol,
         direction,
         order_type: 'MARKET',
-        sizing_mode: 'MARGIN',
-        size_value: Math.max(1, Number(margin) || 1000),
+        sizing_mode: sizingMode,
+        size_value: Math.max(0.01, Number(sizeValue) || fallback),
         leverage: Math.min(1000, Math.max(1, Number(leverage) || 100)),
         margin_mode: 'ISOLATED',
         stop_loss: sl ?? null,
@@ -504,40 +506,40 @@ export default function App() {
                 onClose={() => guardDrawings(() => leaveReplay(true))}
               />
             )}
-            <div className={`absolute ${showReplayBar ? 'top-14' : 'top-2.5'} left-3 z-20 pointer-events-auto`}>
-              <div className="flex items-center gap-2">
-                <span className="w-5 h-5 rounded-full bg-[#e6b839] text-[#0c0f14] font-black text-[10px] flex items-center justify-center">
+            <div className={`absolute ${showReplayBar ? 'top-9' : 'top-2'} left-2.5 z-20 pointer-events-auto`}>
+              <div className="flex items-center gap-1.5">
+                <span className="w-4 h-4 rounded-full bg-[#e6b839] text-[#0c0f14] font-black text-[9px] flex items-center justify-center">
                   {symbol.slice(0, 2)}
                 </span>
-                <span className="font-semibold text-[15px] text-[#e6edf3] tracking-tight">
+                <span className="font-semibold text-[13px] text-[#e6edf3] tracking-tight">
                   {spec?.display_name || symbol}
                 </span>
                 {showReplayBar && (
-                  <span className={`px-1.5 py-0.5 rounded text-[10px] font-bold tracking-wide ${state.clock?.status === 'COMPLETED' ? 'bg-[#089981] text-white' : 'bg-[#2962ff] text-white'}`}>
-                    {state.clock?.status === 'COMPLETED' ? 'REPLAY COMPLETED' : 'REPLAY MODE'}
+                  <span className={`px-1 py-0.5 rounded text-[9px] font-bold tracking-wide ${state.clock?.status === 'COMPLETED' ? 'bg-[#089981] text-white' : 'bg-[#2962ff] text-white'}`}>
+                    {state.clock?.status === 'COMPLETED' ? 'COMPLETED' : 'REPLAY'}
                   </span>
                 )}
+                <span className={`text-[11px] font-mono font-medium ml-1 ${chg >= 0 ? 'text-[#089981]' : 'text-[#f23645]'}`}>
+                  {price !== null ? price.toLocaleString('en-US', { minimumFractionDigits: precision, maximumFractionDigits: precision }) : '--'}{' '}
+                  {chg >= 0 ? '+' : ''}{chg.toFixed(precision)} ({chgPct >= 0 ? '+' : ''}{chgPct.toFixed(2)}%)
+                </span>
+                <button
+                  onClick={() => setShowOhlcOverlay((v) => !v)}
+                  className="w-5 h-5 rounded border border-white/15 bg-[#131722]/70 flex items-center justify-center text-[#9ca3af] hover:text-white"
+                  title="Toggle OHLC & Active Indicators"
+                >
+                  {showOhlcOverlay ? <ChevronUp size={11} /> : <ChevronDown size={11} />}
+                </button>
               </div>
-              <div className={`text-[13px] font-mono font-medium mt-0.5 ${chg >= 0 ? 'text-[#089981]' : 'text-[#f23645]'}`}>
-                {price !== null ? price.toLocaleString('en-US', { minimumFractionDigits: precision, maximumFractionDigits: precision }) : '--'}{' '}
-                {chg >= 0 ? '+' : ''}{chg.toFixed(precision)} ({chgPct >= 0 ? '+' : ''}{chgPct.toFixed(2)}%)
-              </div>
-              <button
-                onClick={() => setShowOhlcOverlay((v) => !v)}
-                className="mt-1 w-7 h-6 rounded border border-white/15 bg-[#131722]/70 flex items-center justify-center text-[#9ca3af] hover:text-white"
-                title="Toggle OHLC & Active Indicators"
-              >
-                {showOhlcOverlay ? <ChevronUp size={13} /> : <ChevronDown size={13} />}
-              </button>
               {showOhlcOverlay && lastBar && (
-                <div className="mt-1 px-2 py-1 rounded bg-[#131722]/90 border border-white/10 text-[11px] font-mono text-[#cbd5e1] space-y-1">
+                <div className="mt-1 px-2 py-1 rounded bg-[#131722]/90 border border-white/10 text-[10.5px] font-mono text-[#cbd5e1] space-y-1">
                   <div>
                     O {lastBar.open.toFixed(precision)} H {lastBar.high.toFixed(precision)} L {lastBar.low.toFixed(precision)} C {lastBar.close.toFixed(precision)}
                   </div>
                   {activeIndicators.length > 0 && (
                     <div className="flex flex-wrap gap-1">
                       {activeIndicators.map((ind) => (
-                        <span key={ind.id} className="px-1.5 py-0.5 rounded bg-white/10 text-[10px]">
+                        <span key={ind.id} className="px-1 py-0.5 rounded bg-white/10 text-[9.5px]">
                           {ind.name}
                         </span>
                       ))}
@@ -586,22 +588,22 @@ export default function App() {
 
             <FloatingDrawingPill visible={showFavPill} pos={pillPos} activeTool={activeTool} onMove={setPillPos} onSelectTool={setActiveTool} />
 
-            {/* More Sheet: Chart Types, 21 Zero-Lookahead Indicators & Dock Shortcuts */}
+            {/* Compact Dark More Popover: Chart Types, 21 Zero-Lookahead Indicators & Dock Shortcuts */}
             {moreMenuOpen && (
-              <div className="absolute bottom-3 right-3 z-40 w-[310px] max-h-[75%] overflow-y-auto bg-white text-[#131722] border border-gray-200 rounded-2xl shadow-2xl p-3 space-y-3 text-xs">
-                <div className="flex items-center justify-between border-b border-gray-100 pb-2">
-                  <span className="font-bold flex items-center gap-1.5"><Activity size={14} /> Chart &amp; Indicators</span>
-                  <button onClick={() => setMoreMenuOpen(false)} className="p-1 rounded hover:bg-gray-100"><X size={14} /></button>
+              <div className="absolute bottom-2 right-2 z-40 w-[268px] max-h-[75%] overflow-y-auto bg-[#131823]/95 text-[#e2e8f0] border border-[#283144] rounded-xl shadow-2xl p-2.5 space-y-2.5 text-[11px] backdrop-blur">
+                <div className="flex items-center justify-between border-b border-[#222a3a] pb-1.5">
+                  <span className="font-semibold flex items-center gap-1.5"><Activity size={13} /> Chart &amp; Indicators</span>
+                  <button onClick={() => setMoreMenuOpen(false)} className="p-0.5 rounded hover:bg-[#1e2636] text-[#94a3b8] hover:text-white"><X size={13} /></button>
                 </div>
 
                 <div>
-                  <div className="text-[11px] font-semibold text-[#64748b] mb-1">Chart Type</div>
+                  <div className="text-[10px] font-semibold text-[#94a3b8] mb-1">Chart Type</div>
                   <div className="grid grid-cols-5 gap-1">
                     {CHART_TYPES.map((ct) => (
                       <button
                         key={ct}
                         onClick={() => setChartType(ct)}
-                        className={`py-1 rounded-lg text-[10px] font-bold ${chartType === ct ? 'bg-[#2962ff] text-white' : 'bg-gray-100 text-[#334155]'}`}
+                        className={`py-1 rounded text-[9.5px] font-semibold ${chartType === ct ? 'bg-[#2962ff] text-white' : 'bg-[#1a2130] text-[#cbd5e1] hover:bg-[#242d40]'}`}
                       >
                         {ct.slice(0, 4)}
                       </button>
@@ -611,16 +613,16 @@ export default function App() {
 
                 {activeIndicators.length > 0 && (
                   <div className="space-y-1">
-                    <div className="text-[11px] font-semibold text-[#64748b]">Active Indicators</div>
+                    <div className="text-[10px] font-semibold text-[#94a3b8]">Active Indicators</div>
                     {activeIndicators.map((cfg) => (
-                      <div key={cfg.id} className="flex items-center justify-between bg-gray-50 px-2 py-1 rounded-lg">
+                      <div key={cfg.id} className="flex items-center justify-between bg-[#1a2130] px-2 py-1 rounded">
                         <span className="font-semibold">{cfg.name}</span>
                         <div className="flex items-center gap-1">
-                          <button onClick={() => pushIndicators(activeIndicators.map((a) => (a.id === cfg.id ? { ...a, visible: !a.visible } : a)))} className="p-0.5 text-[#475569]">
-                            {cfg.visible ? <Eye size={12} /> : <EyeOff size={12} />}
+                          <button onClick={() => pushIndicators(activeIndicators.map((a) => (a.id === cfg.id ? { ...a, visible: !a.visible } : a)))} className="p-0.5 text-[#94a3b8] hover:text-white">
+                            {cfg.visible ? <Eye size={11} /> : <EyeOff size={11} />}
                           </button>
                           <button onClick={() => pushIndicators(activeIndicators.filter((a) => a.id !== cfg.id))} className="p-0.5 text-[#f23645]">
-                            <X size={12} />
+                            <X size={11} />
                           </button>
                         </div>
                       </div>
@@ -629,24 +631,24 @@ export default function App() {
                 )}
 
                 <div>
-                  <div className="text-[11px] font-semibold text-[#64748b] mb-1">Add Indicator (21 Supported)</div>
-                  <div className="grid grid-cols-3 gap-1 max-h-[140px] overflow-y-auto">
+                  <div className="text-[10px] font-semibold text-[#94a3b8] mb-1">Add Indicator (21 Supported)</div>
+                  <div className="grid grid-cols-3 gap-1 max-h-[132px] overflow-y-auto">
                     {supportedInds.map((name) => (
                       <button
                         key={name}
                         onClick={() => pushIndicators([...activeIndicators, { id: `IND-${Date.now()}-${name}`, name, params: { ...(DEFAULT_PARAMS[name] || {}) }, visible: true }])}
-                        className="flex items-center justify-between px-1.5 py-1 rounded-lg bg-gray-100 hover:bg-blue-50 text-[10px] font-medium"
+                        className="flex items-center justify-between px-1.5 py-1 rounded bg-[#1a2130] hover:bg-[#242d40] text-[9.5px] font-medium"
                       >
-                        <span>{name}</span>
+                        <span className="truncate">{name}</span>
                         <Plus size={10} />
                       </button>
                     ))}
                   </div>
                 </div>
 
-                <div className="grid grid-cols-2 gap-1.5 pt-2 border-t border-gray-100">
-                  <button onClick={() => { setMoreMenuOpen(false); openDockSection('positions'); }} className="py-1.5 rounded-lg bg-[#131722] text-white font-semibold">Positions / Orders</button>
-                  <button onClick={() => { setMoreMenuOpen(false); openDockSection('data'); }} className="py-1.5 rounded-lg bg-gray-100 text-[#131722] font-semibold">Historical Data</button>
+                <div className="grid grid-cols-2 gap-1.5 pt-1.5 border-t border-[#222a3a]">
+                  <button onClick={() => { setMoreMenuOpen(false); openDockSection('positions'); }} className="py-1 rounded bg-[#2962ff] hover:bg-[#1e53e5] text-white font-semibold">Positions / Orders</button>
+                  <button onClick={() => { setMoreMenuOpen(false); openDockSection('data'); }} className="py-1 rounded bg-[#1a2130] hover:bg-[#242d40] text-[#cbd5e1] font-semibold">Historical Data</button>
                 </div>
               </div>
             )}
@@ -702,13 +704,12 @@ export default function App() {
               symbol={symbol}
               currentPrice={price}
               precision={precision}
-              availableMargin={acc?.available_margin ?? 0}
-              margin={margin}
+              sizeValue={sizeValue}
+              sizingMode={sizingMode}
               leverage={leverage}
-              onChangeMargin={setMargin}
+              onChangeSizeValue={setSizeValue}
+              onChangeSizingMode={setSizingMode}
               onChangeLeverage={setLeverage}
-              maintenanceMarginRate={Number(spec?.maintenance_margin_rate ?? 0.005)}
-              commissionRate={Number(spec?.commission_rate ?? 0.0002)}
               onClose={() => setOrderOpen(false)}
               onSubmit={async (p) => setState((await api.placeOrder(p)).state)}
             />
@@ -758,61 +759,34 @@ export default function App() {
         </>
       )}
 
-      {/* CRISP WHITE BOTTOM TRADING BAR (Chart View) + PERSISTENT 5-TAB NAVIGATION BAR */}
-      <div className="bg-white text-[#131722] border-t border-gray-200 shrink-0 z-30">
+      {/* COMPACT DARK CHART CONTROL STRIP + SLIM 5-TAB NAVIGATION BAR */}
+      <div className="bg-[#10141d] text-[#d1d4dc] border-t border-[#1e2636] shrink-0 z-30">
         {activeView === 'chart' && (
-          <>
-            <div className="flex items-center justify-between gap-2 px-3 pt-2 pb-1.5">
-              <button
-                onClick={() => placeQuick('SHORT')}
-                disabled={bid === null}
-                className="flex-1 py-1.5 px-3 rounded-xl bg-[#f23645] hover:bg-[#dc2626] text-white text-center shadow-sm disabled:opacity-40"
-              >
-                <div className="text-[13px] font-bold">Sell</div>
-                <div className="text-[12px] font-mono font-semibold">{bid !== null ? bid.toFixed(precision) : '--'}</div>
-              </button>
-              <div className="flex flex-col items-center px-1">
-                <span className="text-[11px] font-mono text-gray-500">{(spread * 100).toFixed(1)}</span>
-                <input
-                  type="number"
-                  min="1"
-                  value={margin}
-                  onChange={(e) => setMargin(e.target.value)}
-                  className="w-16 text-center bg-[#f1f3f6] rounded-lg py-0.5 text-[13px] font-bold outline-none"
-                />
-              </div>
-              <button
-                onClick={() => placeQuick('LONG')}
-                disabled={ask === null}
-                className="flex-1 py-1.5 px-3 rounded-xl bg-[#2962ff] hover:bg-[#1e53e5] text-white text-center shadow-sm disabled:opacity-40"
-              >
-                <div className="text-[13px] font-bold">Buy</div>
-                <div className="text-[12px] font-mono font-semibold">{ask !== null ? ask.toFixed(precision) : '--'}</div>
-              </button>
-              <button onClick={() => setOrderOpen((v) => !v)} className="p-2 rounded-lg hover:bg-gray-100" title="Order Ticket">
-                <ChevronUp size={18} />
-              </button>
-            </div>
-
-            <div className="flex items-center justify-between px-3 py-1.5 border-t border-gray-100 relative">
+          <div className="h-8 px-2 flex items-center justify-between gap-1.5 text-xs overflow-x-auto">
+            {/* Left Cluster: Symbol, Timeframe, Drawing, Replay, Positions, Indicators, Save/Undo/Redo */}
+            <div className="flex items-center gap-1 shrink-0">
               <select
                 value={symbol}
                 onChange={(e) => {
                   const next = e.target.value;
                   guardDrawings(() => { setSymbol(next); initReplay(next, 'DATE_TIME'); });
                 }}
-                className="font-extrabold text-[15px] bg-transparent outline-none"
+                className="h-6 px-1 rounded bg-[#171d2a] border border-[#242e42] font-bold text-[11px] text-white outline-none cursor-pointer"
               >
                 {instruments.map((i) => (
                   <option key={i.symbol} value={i.symbol}>{i.symbol.replace('/', '')}</option>
                 ))}
               </select>
+
               <div className="relative">
-                <button onClick={() => setShowTfMenu((v) => !v)} className="font-semibold text-[15px] px-2 py-0.5 rounded hover:bg-gray-100">
+                <button
+                  onClick={() => setShowTfMenu((v) => !v)}
+                  className="h-6 px-1.5 rounded bg-[#171d2a] hover:bg-[#1f2738] border border-[#242e42] font-semibold text-[11px] text-[#e2e8f0]"
+                >
                   {timeframe}
                 </button>
                 {showTfMenu && (
-                  <div className="absolute bottom-9 left-1/2 -translate-x-1/2 bg-white border border-gray-200 rounded-xl shadow-2xl p-1.5 flex gap-1 z-50">
+                  <div className="fixed bottom-16 left-14 bg-[#131823] border border-[#283144] rounded-lg shadow-2xl p-1 flex gap-0.5 z-50">
                     {TIMEFRAMES.map((tf) => (
                       <button
                         key={tf}
@@ -828,7 +802,7 @@ export default function App() {
                           setState(switched);
                           if (switched.notice) setInfoMsg(switched.notice);
                         }}
-                        className={`px-2 py-1 rounded-lg text-xs font-bold ${timeframe === tf ? 'bg-[#2962ff] text-white' : 'hover:bg-gray-100'}`}
+                        className={`px-1.5 py-0.5 rounded text-[10.5px] font-semibold ${timeframe === tf ? 'bg-[#2962ff] text-white' : 'text-[#cbd5e1] hover:bg-[#1e2636]'}`}
                       >
                         {tf}
                       </button>
@@ -836,29 +810,49 @@ export default function App() {
                   </div>
                 )}
               </div>
-              <button onClick={() => setShowFavPill((v) => !v)} className={`p-1.5 rounded-lg ${showFavPill ? 'bg-gray-100 text-[#2962ff]' : ''}`} title="Drawing Pill">
-                <PenTool size={17} />
+
+              <button
+                onClick={() => setShowFavPill((v) => !v)}
+                className={`w-6 h-6 rounded flex items-center justify-center ${showFavPill ? 'bg-[#1e2636] text-[#5b8cff]' : 'text-[#94a3b8] hover:bg-[#1a2130] hover:text-white'}`}
+                title="Drawing Tools"
+              >
+                <PenTool size={12} />
               </button>
+
               <button
                 onClick={() => (showReplayBar ? guardDrawings(() => leaveReplay(true)) : enterReplay())}
-                className={`px-2.5 py-1 rounded-lg font-black text-xs ${showReplayBar ? 'bg-[#2962ff] text-white' : 'bg-[#131722] text-white'}`}
+                className={`h-6 px-2 rounded font-semibold text-[10.5px] transition ${showReplayBar ? 'bg-[#2962ff] text-white' : 'bg-[#171d2a] hover:bg-[#1f2738] border border-[#242e42] text-[#cbd5e1]'}`}
                 title="Bar Replay"
               >
-                Bar Replay
+                Replay
               </button>
-              <button onClick={() => setMoreMenuOpen((v) => !v)} className={`p-1.5 rounded-lg ${moreMenuOpen ? 'bg-gray-100 text-[#2962ff]' : 'hover:bg-gray-100'}`} title="Indicators & Chart Settings">
-                <MoreHorizontal size={18} />
+
+              <button
+                onClick={() => setDockOpen((v) => !v)}
+                className={`h-6 px-1.5 rounded text-[10.5px] font-medium transition ${dockOpen ? 'bg-[#1e2636] text-white' : 'text-[#94a3b8] hover:bg-[#1a2130] hover:text-white'}`}
+                title="Positions & Workspace Dock"
+              >
+                Pos{(state.positions?.length ?? 0) > 0 ? ` (${state.positions!.length})` : ''}
               </button>
+
+              <button
+                onClick={() => setMoreMenuOpen((v) => !v)}
+                className={`w-6 h-6 rounded flex items-center justify-center ${moreMenuOpen ? 'bg-[#1e2636] text-[#5b8cff]' : 'text-[#94a3b8] hover:bg-[#1a2130] hover:text-white'}`}
+                title="Indicators & Chart Settings"
+              >
+                <MoreHorizontal size={13} />
+              </button>
+
               <button
                 onClick={() => {
                   writeSavedDrawings(symbol, drawings);
                   setInfoMsg('Drawings saved for ' + symbol);
                 }}
                 disabled={!drawingsUnsaved()}
-                className="p-1.5 rounded-lg hover:bg-gray-100 disabled:opacity-30"
+                className="w-6 h-6 rounded flex items-center justify-center text-[#94a3b8] hover:bg-[#1a2130] hover:text-white disabled:opacity-25"
                 title="Save drawings"
               >
-                <Save size={17} />
+                <Save size={12} />
               </button>
               <button
                 onClick={async () => {
@@ -868,10 +862,10 @@ export default function App() {
                   setRedoStack((r) => [...r, last]);
                 }}
                 disabled={!drawings.length}
-                className="p-1.5 rounded-lg hover:bg-gray-100 disabled:opacity-30"
+                className="w-6 h-6 rounded flex items-center justify-center text-[#94a3b8] hover:bg-[#1a2130] hover:text-white disabled:opacity-25"
                 title="Undo"
               >
-                <Undo2 size={17} />
+                <Undo2 size={12} />
               </button>
               <button
                 onClick={async () => {
@@ -881,31 +875,86 @@ export default function App() {
                   setDrawings((p) => [...p, it]);
                 }}
                 disabled={!redoStack.length}
-                className="p-1.5 rounded-lg hover:bg-gray-100 disabled:opacity-30"
+                className="w-6 h-6 rounded flex items-center justify-center text-[#94a3b8] hover:bg-[#1a2130] hover:text-white disabled:opacity-25"
                 title="Redo"
               >
-                <Redo2 size={17} />
+                <Redo2 size={12} />
               </button>
             </div>
-          </>
+
+            {/* Right Cluster: Compact Quick Sell / Lots|Units Size / Buy / Ticket */}
+            <div className="flex items-center gap-1 shrink-0">
+              <button
+                onClick={() => placeQuick('SHORT')}
+                disabled={bid === null}
+                className="h-6 px-2 rounded bg-[#f23645] hover:bg-[#dc2626] text-white text-[10.5px] font-semibold font-mono flex items-center gap-1 disabled:opacity-40"
+                title="Quick Market Sell"
+              >
+                <span>Sell</span>
+                <span>{bid !== null ? bid.toFixed(precision) : '--'}</span>
+              </button>
+
+              <div className="flex items-center h-6 rounded bg-[#0c0f14] border border-[#242e42] overflow-hidden">
+                <input
+                  type="number"
+                  step={sizingMode === 'LOTS' ? '0.01' : '1'}
+                  min={sizingMode === 'LOTS' ? '0.01' : '1'}
+                  value={sizeValue}
+                  onChange={(e) => setSizeValue(e.target.value)}
+                  className="w-12 h-full px-1 text-center bg-transparent text-[10.5px] font-mono text-white outline-none"
+                  title={sizingMode === 'LOTS' ? 'Order size in Lots' : 'Order size in Units'}
+                />
+                <button
+                  type="button"
+                  onClick={() => {
+                    const next: TicketSizingMode = sizingMode === 'LOTS' ? 'UNITS' : 'LOTS';
+                    setSizingMode(next);
+                    setSizeValue(next === 'LOTS' ? '0.10' : '10');
+                  }}
+                  className="h-full px-1.5 bg-[#1a2130] hover:bg-[#252f44] text-[9.5px] font-semibold text-[#94a3b8] hover:text-white border-l border-[#242e42]"
+                  title="Switch between Lots and Units"
+                >
+                  {sizingMode === 'LOTS' ? 'Lots' : 'Units'}
+                </button>
+              </div>
+
+              <button
+                onClick={() => placeQuick('LONG')}
+                disabled={ask === null}
+                className="h-6 px-2 rounded bg-[#2962ff] hover:bg-[#1e53e5] text-white text-[10.5px] font-semibold font-mono flex items-center gap-1 disabled:opacity-40"
+                title="Quick Market Buy"
+              >
+                <span>Buy</span>
+                <span>{ask !== null ? ask.toFixed(precision) : '--'}</span>
+              </button>
+
+              <button
+                onClick={() => setOrderOpen((v) => !v)}
+                className={`w-6 h-6 rounded flex items-center justify-center ${orderOpen ? 'bg-[#1e2636] text-[#5b8cff]' : 'text-[#94a3b8] hover:bg-[#1a2130] hover:text-white'}`}
+                title="Order Ticket"
+              >
+                <ChevronUp size={13} />
+              </button>
+            </div>
+          </div>
         )}
 
-        {/* Persistent 5-Tab Bottom Navigation: Watchlist | Chart | Explore | Journal | Profile */}
-        <nav className="grid grid-cols-5 border-t border-gray-200 py-1.5 text-[10px] font-semibold">
+        {/* Slim 5-Tab Bottom Navigation: Watchlist | Chart | Explore | Journal | Profile */}
+        <nav className="h-[26px] grid grid-cols-5 bg-[#0b0e14] border-t border-[#19202e] text-[10px] font-medium">
           {(
             [
-              ['watchlist', 'Watchlist', <List size={18} />],
-              ['chart', 'Chart', <LineChart size={18} />],
-              ['explore', 'Explore', <Compass size={18} />],
-              ['journal', 'Journal', <BookOpen size={18} />],
-              ['profile', 'Profile', <User size={18} />],
+              ['watchlist', 'Watchlist', <List size={12} />],
+              ['chart', 'Chart', <LineChart size={12} />],
+              ['explore', 'Explore', <Compass size={12} />],
+              ['journal', 'Journal', <BookOpen size={12} />],
+              ['profile', 'Profile', <User size={12} />],
             ] as const
           ).map(([id, label, icon]) => (
             <button
               key={id}
               onClick={() => setActiveView(id)}
-              className={`flex flex-col items-center py-0.5 gap-0.5 transition ${
-                activeView === id ? 'text-[#2962ff]' : 'text-[#4b5563] hover:text-[#131722]'
+              className={`flex items-center justify-center gap-1 transition ${
+                activeView === id ? 'text-[#5b8cff] font-semibold' : 'text-[#7c879b] hover:text-[#d1d4dc]'
               }`}
             >
               {icon}

@@ -102,27 +102,26 @@ export const CandlestickChart: React.FC<Props> = ({
     if (v.sym !== symbol || prevTf !== timeframeLabel) {
       v.sym = symbol;
       (v as any).tf = timeframeLabel;
-      const show = Math.min(candles.length, 120);
+      const show = Math.min(candles.length, 100);
+      const rightPad = Math.max(28, Math.round(show * 0.35));
       v.startIdx = Math.max(0, candles.length - show);
-      v.endIdx = candles.length + Math.max(4, show * 0.08);
+      v.endIdx = candles.length + rightPad;
       v.autoY = true;
     } else if (prevLen > 0 && candles.length > prevLen && candles[0].time < ((v as any).firstTime ?? Infinity)) {
-      // Older candles were joined on the left: shift the view so the same bars stay under the cursor.
+      // Older candles were prepended on the left: shift indices by +k so the visible candles do not move a single pixel.
       const k = candles.length - prevLen;
-      v.startIdx += k; v.endIdx += k;
-    } else if (prevLen > 0 && candles.length !== prevLen) {
-      const delta = candles.length - prevLen;
-      const span = Math.max(10, v.endIdx - v.startIdx);
-      if (Math.abs(delta) > 25) {
-        const show = Math.min(candles.length, 120);
-        v.startIdx = Math.max(0, candles.length - show);
-        v.endIdx = candles.length + Math.max(4, show * 0.08);
-        v.autoY = true;
-      } else if (v.endIdx >= prevLen - 3) {
-        v.endIdx = candles.length + Math.max(4, span * 0.08);
-        v.startIdx = v.endIdx - span;
-      }
+      v.startIdx += k;
+      v.endIdx += k;
+    } else if (prevLen > 0 && candles.length < prevLen && candles.length - 1 < v.startIdx) {
+      // User cut/jumped replay back before the left edge of the current screen: bring the cut candle into view
+      // while keeping their zoom span and leaving open room on the right for new candles to move into.
+      const span = Math.max(20, v.endIdx - v.startIdx);
+      const rightPad = Math.max(15, Math.round(span * 0.35));
+      v.endIdx = candles.length + rightPad;
+      v.startIdx = v.endIdx - span;
     }
+    // IMPORTANT: When new candles load during Play / Step Forward, do NOT jump or reset v.startIdx / v.endIdx!
+    // The camera stays stationary so the candles move naturally across the chart and the user pans only when they want.
     (v as any).prevLen = candles.length;
     (v as any).firstTime = candles[0]?.time;
     draw();
@@ -297,9 +296,10 @@ export const CandlestickChart: React.FC<Props> = ({
     if (!candles.length) return;
     const v = viewRef.current;
     if (sec <= 0) {
-      const show = Math.min(candles.length, 120);
+      const show = Math.min(candles.length, 100);
+      const rightPad = Math.max(28, Math.round(show * 0.35));
       v.startIdx = Math.max(0, candles.length - show);
-      v.endIdx = candles.length + Math.max(4, show * 0.08);
+      v.endIdx = candles.length + rightPad;
     } else {
       const lastTs = candles[candles.length - 1].time;
       const targetTs = lastTs - sec;
@@ -372,13 +372,13 @@ export const CandlestickChart: React.FC<Props> = ({
       )}
 
       {candles.length > 0 && (
-        <div className="absolute bottom-8 left-3 z-20 flex items-center gap-1 bg-[#131823]/90 border border-white/10 rounded-lg px-1.5 py-1 text-[10px] font-semibold">
+        <div className="absolute bottom-7 left-2 z-20 flex items-center gap-0.5 bg-[#0f131c]/80 border border-white/10 rounded-md px-1 py-0.5 text-[9.5px] font-medium opacity-80 hover:opacity-100 transition">
           {zoomRanges.map(([lbl, sec]) => (
             <button
               key={lbl}
               onClick={() => applyRangeZoom(sec)}
-              className="px-1.5 py-0.5 rounded hover:bg-[#2962ff] text-[#cbd5e1] hover:text-white transition"
-              title={lbl === 'Recent' ? 'Zoom to latest 120 candles' : `View ${lbl} of previous candles`}
+              className="px-1 py-0.5 rounded hover:bg-[#2962ff] text-[#94a3b8] hover:text-white transition"
+              title={lbl === 'Recent' ? 'Zoom to latest 100 candles' : `View ${lbl} of previous candles`}
             >
               {lbl}
             </button>
@@ -390,12 +390,16 @@ export const CandlestickChart: React.FC<Props> = ({
         <button
           onClick={() => {
             const v = viewRef.current, span = Math.max(20, v.endIdx - v.startIdx);
-            v.startIdx = Math.max(0, candles.length - span + 6); v.endIdx = candles.length + 6; v.autoY = true; draw();
+            const rightPad = Math.max(18, Math.round(span * 0.3));
+            v.endIdx = candles.length + rightPad;
+            v.startIdx = v.endIdx - span;
+            v.autoY = true;
+            draw();
           }}
           title="Jump to latest candle"
-          className="absolute bottom-9 right-[92px] z-20 w-8 h-8 rounded-lg bg-white text-[#131722] shadow-xl flex items-center justify-center hover:bg-gray-100"
+          className="absolute bottom-7 right-[90px] z-20 w-6 h-6 rounded-md bg-[#131823]/90 border border-[#2c3548] text-[#cbd5e1] shadow-lg flex items-center justify-center hover:bg-[#2962ff] hover:text-white transition"
         >
-          <ChevronsRight size={16} />
+          <ChevronsRight size={13} />
         </button>
       )}
     </div>

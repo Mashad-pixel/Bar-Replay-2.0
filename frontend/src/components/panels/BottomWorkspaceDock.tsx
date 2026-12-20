@@ -155,10 +155,11 @@ export const BottomWorkspaceDock: React.FC<Props> = ({
                 <tr>
                   <th className="py-1 px-2">Instrument</th>
                   <th className="py-1 px-2">Side</th>
-                  <th className="py-1 px-2">Size</th>
+                  <th className="py-1 px-2">Lots</th>
+                  <th className="py-1 px-2">Units</th>
                   <th className="py-1 px-2">Entry</th>
                   <th className="py-1 px-2">Mark</th>
-                  <th className="py-1 px-2">Margin / Lev</th>
+                  <th className="py-1 px-2">Lev / Mode</th>
                   <th className="py-1 px-2">SL / TP</th>
                   <th className="py-1 px-2">Sim. Liq</th>
                   <th className="py-1 px-2">Unrealized P&amp;L</th>
@@ -170,10 +171,11 @@ export const BottomWorkspaceDock: React.FC<Props> = ({
                   <tr key={p.position_id} className="border-b border-[#1c2333] hover:bg-[#19202e]">
                     <td className="py-1.5 px-2 font-semibold text-white">{p.symbol}</td>
                     <td className={`py-1.5 px-2 font-bold ${p.direction === 'LONG' ? 'text-[#089981]' : 'text-[#f23645]'}`}>{p.direction}</td>
-                    <td className="py-1.5 px-2 font-mono text-white">{p.lots.toFixed(4)} lots ({p.base_units.toFixed(2)})</td>
+                    <td className="py-1.5 px-2 font-mono text-white">{p.lots.toFixed(4)}</td>
+                    <td className="py-1.5 px-2 font-mono text-[#cbd5e1]">{p.base_units.toFixed(2)}</td>
                     <td className="py-1.5 px-2 font-mono">{p.entry_price}</td>
                     <td className="py-1.5 px-2 font-mono">{p.mark_price}</td>
-                    <td className="py-1.5 px-2 font-mono">${p.margin_used.toFixed(2)} · {p.leverage}x ({p.margin_mode})</td>
+                    <td className="py-1.5 px-2 font-mono">{p.leverage}x ({p.margin_mode})</td>
                     <td className="py-1.5 px-2 font-mono">{p.stop_loss ?? '--'} / {p.take_profit ?? '--'}</td>
                     <td className="py-1.5 px-2 font-mono text-[#f59e0b]">{p.liquidation_price !== null ? p.liquidation_price : 'Not reachable'}</td>
                     <td className={`py-1.5 px-2 font-mono font-bold ${p.unrealized_pnl >= 0 ? 'text-[#089981]' : 'text-[#f23645]'}`}>
@@ -190,7 +192,7 @@ export const BottomWorkspaceDock: React.FC<Props> = ({
                   </tr>
                 ))}
                 {positions.length === 0 && (
-                  <tr><td colSpan={10} className="py-8 text-center text-[#738299]">No open positions. Use BUY / SELL in the header or open the Order Ticket on the left.</td></tr>
+                  <tr><td colSpan={11} className="py-8 text-center text-[#738299]">No open positions. Use Buy / Sell in the compact toolbar or open the Order Ticket.</td></tr>
                 )}
               </tbody>
             </table>
