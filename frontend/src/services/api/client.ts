@@ -41,6 +41,57 @@ async function req<T>(path: string, init?: RequestInit): Promise<T> {
   return res.json();
 }
 
+export function mergeReplayState(prev: ReplayStatePayload, incoming: ReplayStatePayload): ReplayStatePayload {
+  if (!incoming.is_delta) {
+    return incoming;
+  }
+  let mergedCandles = prev.candles;
+  if (incoming.candles_delta && incoming.candles_delta.length > 0) {
+    if (prev.candles.length === 0) {
+      mergedCandles = incoming.candles_delta;
+    } else {
+      const firstDeltaTs = incoming.candles_delta[0].time;
+      let cutIdx = prev.candles.length;
+      while (cutIdx > 0 && prev.candles[cutIdx - 1].time >= firstDeltaTs) {
+        cutIdx--;
+      }
+      mergedCandles = [...prev.candles.slice(0, cutIdx), ...incoming.candles_delta];
+    }
+  }
+
+  let mergedIndicators = prev.indicators;
+  if (incoming.indicators_delta && incoming.indicators_delta.length > 0 && prev.indicators && prev.indicators.length > 0) {
+    mergedIndicators = prev.indicators.map((prevInd, idx) => {
+      const dInd = incoming.indicators_delta?.[idx];
+      if (!dInd || dInd.name !== prevInd.name) return prevInd;
+      const nextSeries: Record<string, { time: number; value: number | null }[]> = {};
+      for (const [sKey, prevPts] of Object.entries(prevInd.series)) {
+        const dPts = dInd.series[sKey];
+        if (!dPts || dPts.length === 0) {
+          nextSeries[sKey] = prevPts;
+          continue;
+        }
+        const firstTs = dPts[0].time;
+        let cIdx = prevPts.length;
+        while (cIdx > 0 && prevPts[cIdx - 1].time >= firstTs) {
+          cIdx--;
+        }
+        nextSeries[sKey] = [...prevPts.slice(0, cIdx), ...dPts];
+      }
+      return { ...prevInd, visible: dInd.visible, series: nextSeries };
+    });
+  }
+
+  return {
+    ...prev,
+    ...incoming,
+    is_delta: false,
+    candles: mergedCandles,
+    candle_count: mergedCandles.length,
+    indicators: mergedIndicators,
+  };
+}
+
 export const api = {
   health: () => req<{ status: string; version: string }>('/api/health'),
   authMe: () => req<{ authenticated: boolean; require_auth: boolean; user: { user_id: string; username: string } | null }>('/api/auth/me'),
@@ -93,15 +144,15 @@ export const api = {
   }) => req<ReplayStatePayload>('/api/replay/start', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }),
 
   getState: () => req<ReplayStatePayload>('/api/replay/state'),
-  play: () => req<ReplayStatePayload>('/api/replay/play', { method: 'POST' }),
-  pause: () => req<ReplayStatePayload>('/api/replay/pause', { method: 'POST' }),
-  stepForward: () => req<ReplayStatePayload>('/api/replay/step-forward', { method: 'POST' }),
+  play: () => req<ReplayStatePayload>('/api/replay/play?delta=true', { method: 'POST' }),
+  pause: () => req<ReplayStatePayload>('/api/replay/pause?delta=true', { method: 'POST' }),
+  stepForward: () => req<ReplayStatePayload>('/api/replay/step-forward?delta=true', { method: 'POST' }),
   stepBackward: () => req<ReplayStatePayload>('/api/replay/step-backward', { method: 'POST' }),
   restart: () => req<ReplayStatePayload>('/api/replay/restart', { method: 'POST' }),
 
   switchTimeframe: (tf: Timeframe) => req<ReplayStatePayload>(`/api/replay/timeframe?timeframe=${encodeURIComponent(tf)}`, { method: 'POST' }),
-  setUpdateInterval: (iv: UpdateInterval) => req<ReplayStatePayload>(`/api/replay/update-interval?interval=${encodeURIComponent(iv)}`, { method: 'POST' }),
-  setSpeed: (s: number) => req<ReplayStatePayload>(`/api/replay/speed?speed=${s}`, { method: 'POST' }),
+  setUpdateInterval: (iv: UpdateInterval) => req<ReplayStatePayload>(`/api/replay/update-interval?interval=${encodeURIComponent(iv)}&delta=true`, { method: 'POST' }),
+  setSpeed: (s: number) => req<ReplayStatePayload>(`/api/replay/speed?speed=${s}&delta=true`, { method: 'POST' }),
   setIndicators: (configs: { name: string; params?: Record<string, number>; visible?: boolean }[]) =>
     req<ReplayStatePayload>('/api/replay/indicators', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(configs) }),
 

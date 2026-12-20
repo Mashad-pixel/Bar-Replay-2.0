@@ -2,6 +2,7 @@ from pathlib import Path
 from fastapi import FastAPI
 from fastapi.staticfiles import StaticFiles
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.middleware.gzip import GZipMiddleware
 from .core.config import ALLOWED_ORIGINS
 from .api.routes import auth, market_data, replay, trading, workspace
 
@@ -11,6 +12,7 @@ app = FastAPI(
     description="Modular Historical Market Replay & Leveraged Paper Trading Simulator API",
 )
 
+app.add_middleware(GZipMiddleware, minimum_size=1000)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=ALLOWED_ORIGINS,

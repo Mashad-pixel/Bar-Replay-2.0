@@ -14,17 +14,19 @@ from ..trading.trading_engine import PaperTradingEngine
 
 D = lambda x: Decimal(str(x))
 
+DEFAULT_MAX_CHART_BARS = 250_000
+
 
 class ReplayEngine:
     """
     Deterministic Historical Bar Replay State Machine.
     - Single authoritative UTC clock (`clock.current_ts`) independent of chart timeframe.
     - Separates Chart Timeframe, Replay Update Interval, and Playback Speed.
-    - Full Step Backward reconstruction via deterministic state snapshots (restores candles,
-      indicators, open positions, pending orders, balance, equity, realized/unrealized P&L,
-      trade history, ledger, and liquidation state!).
-    - Multi-Chart Synchronized Replay architecture (`SINGLE` or `ALL_CHARTS`).
-    - Zero lookahead enforced strictly via `MarketDataStore.get_bars_up_to`.
+    - Timeframe History Policy:
+      * 15m, 30m, 45m, 1h, 2h, 4h, 1W -> Full 3 years of historical candlesticks.
+      * 1m, 5m -> Strictly limited to the most recent 6 months of historical candlesticks.
+    - Full Step Backward reconstruction via deterministic state snapshots.
+    - Zero lookahead enforced strictly via `MarketDataStore`.
     """
 
     def __init__(self, data_store: MarketDataStore, initial_capital: Decimal = Decimal("100000")):
@@ -33,10 +35,10 @@ class ReplayEngine:
         self.clock: Optional[ReplayClockState] = None
         self.active_indicators: List[Dict[str, Any]] = []
         self.mark_prices: Dict[str, Decimal] = {}
-        self.history_stack: List[dict] = []  # Deterministic snapshots for exact Step Backward!
+        self.history_stack: List[dict] = []
         self.max_history_depth: int = 500
-        self.sync_charts: List[Dict[str, str]] = []  # e.g. [{"symbol": "XAU/USD", "timeframe": "15m"}, ...]
-        self.sync_mode: str = "SINGLE"  # "SINGLE" or "ALL_CHARTS"
+        self.sync_charts: List[Dict[str, str]] = []
+        self.sync_mode: str = "SINGLE"
 
     def _push_snapshot(self):
         if self.clock is None:
@@ -70,7 +72,7 @@ class ReplayEngine:
     def start_replay(
         self,
         symbol: str,
-        mode: str = "DATE_TIME",  # SELECT_BAR, DATE_TIME, FIRST_DAY, RANDOM_BAR
+        mode: str = "DATE_TIME",  # SELECT_BAR, DATE_TIME, FIRST_DAY, RANDOM_BAR, LATEST
         start_ts: Optional[int] = None,
         range_window: Optional[str] = None,  # 1D, 1W, 1M, 3M, 6M, 1Y, 2Y, 3Y
         range_start_ts: Optional[int] = None,
@@ -90,20 +92,20 @@ class ReplayEngine:
             raise ValueError(f"No genuine historical data available for {spec.symbol}. Import CSV/Parquet first.")
 
         times = df["time"].to_numpy(dtype=np.int64)
-        min_ts, max_ts = int(times[0]), int(times[-1])
+        tf_min_ts, tf_max_ts = self.data_store.get_timeframe_bounds(spec.symbol, timeframe)
 
-        # Resolve selectable historical window (1D .. 3Y or custom)
-        eff_end = min(max_ts, int(range_end_ts)) if range_end_ts is not None else max_ts
+        # Enforce timeframe history bounds (6M max for 1m/5m; 3Y for 15m..1W)
+        eff_end = min(tf_max_ts, int(range_end_ts)) if range_end_ts is not None else tf_max_ts
         if range_start_ts is not None:
-            eff_start = max(min_ts, int(range_start_ts))
+            eff_start = max(tf_min_ts, int(range_start_ts))
         elif range_window and range_window in HISTORY_WINDOW_SECONDS:
-            eff_start = max(min_ts, eff_end - HISTORY_WINDOW_SECONDS[range_window])
+            eff_start = max(tf_min_ts, eff_end - HISTORY_WINDOW_SECONDS[range_window])
         else:
-            eff_start = min_ts
+            eff_start = tf_min_ts
 
         if eff_start >= eff_end:
-            eff_start = min_ts
-            eff_end = max_ts
+            eff_start = tf_min_ts
+            eff_end = tf_max_ts
 
         # Resolve exact starting bar timestamp
         mode_u = mode.strip().upper()
@@ -117,36 +119,33 @@ class ReplayEngine:
             lo_idx = int(np.searchsorted(times, eff_start, side="left")) + warmup_bars
             hi_idx = int(np.searchsorted(times, eff_end, side="right")) - 2
             if hi_idx <= lo_idx:
-                lo_idx = max(0, min(warmup_bars, len(times) - 2))
-                hi_idx = len(times) - 1
+                lo_idx = max(int(np.searchsorted(times, tf_min_ts, side="left")), min(warmup_bars, len(times) - 2))
+                hi_idx = max(lo_idx, len(times) - 1)
             rng = random.Random(random_seed)
             chosen_idx = rng.randint(lo_idx, hi_idx)
             chosen_ts = int(times[chosen_idx])
         else:
             if start_ts is not None:
-                target = int(start_ts)
+                target = max(tf_min_ts, int(start_ts))
                 idx = int(np.searchsorted(times, target, side="right")) - 1
-                idx = max(0, min(idx, len(times) - 1))
+                min_i = int(np.searchsorted(times, tf_min_ts, side="left"))
+                idx = max(min_i, min(idx, len(times) - 1))
                 chosen_ts = int(times[idx])
             else:
-                # Default initial view: start ~120 chart candles BEFORE the latest bar so the user sees
-                # 120 recent intraday/historical candles immediately and can replay forward or select any bar
-                # across the entire 3-year dataset!
-                start_i = int(np.searchsorted(times, eff_start, side="left"))
-                end_i = max(start_i, int(np.searchsorted(times, eff_end, side="right")) - 1)
-                span_bars = end_i - start_i
-                tf_sec = SUPPORTED_TIMEFRAMES[timeframe]
-                tail_slice = times[max(0, end_i - 500) : end_i + 1]
-                tail_res = int(np.median(np.diff(tail_slice))) if len(tail_slice) > 1 else 60
-                tail_res = max(1, tail_res)
-                bars_back_for_replay = max(warmup_bars, int((60 * tf_sec) // tail_res))
-                if span_bars <= 5:
-                    chosen_idx = end_i
-                elif bars_back_for_replay < span_bars:
-                    chosen_idx = max(start_i + warmup_bars, end_i - bars_back_for_replay)
+                # Default initial view: start ~3 days before eff_end so 99%+ of the entire 3-year
+                # (or 6-month for 1m/5m) historical chart is immediately visible & scrollable,
+                # while keeping forward bars ready for instant Play / Step Forward!
+                span_sec = eff_end - eff_start
+                if span_sec > 14 * 86400:
+                    target = eff_end - 3 * 86400
+                elif span_sec > 0:
+                    target = eff_start + int(span_sec * 0.8)
                 else:
-                    chosen_idx = start_i + max(1, int(span_bars * 0.75))
-                chosen_ts = int(times[min(chosen_idx, len(times) - 1)])
+                    target = eff_end
+                idx = int(np.searchsorted(times, target, side="right")) - 1
+                min_i = int(np.searchsorted(times, eff_start, side="left"))
+                idx = max(min_i, min(idx, len(times) - 1))
+                chosen_ts = int(times[idx])
 
         if reset_account:
             self.trading = PaperTradingEngine(
@@ -168,65 +167,69 @@ class ReplayEngine:
             status=ReplayStatus.READY,
             step_count=0,
         )
-        # Initialize mark price from exact revealed bar
         vis = self.data_store.get_bars_up_to(spec.symbol, chosen_ts)
         if not vis.empty:
             self.mark_prices[spec.symbol] = D(vis["close"].iloc[-1])
 
         return self.get_state_payload()
 
-    def play(self) -> dict:
+    def play(self, delta_only: bool = False) -> dict:
         if self.clock is None:
             raise ValueError("Replay not initialized.")
         if self.clock.status == ReplayStatus.COMPLETED:
-            return self.get_state_payload()
+            return self.get_state_payload(delta_only=delta_only)
         self.clock.status = ReplayStatus.PLAYING
-        return self.get_state_payload()
+        return self.get_state_payload(delta_only=delta_only)
 
-    def pause(self) -> dict:
+    def pause(self, delta_only: bool = False) -> dict:
         if self.clock is None:
             raise ValueError("Replay not initialized.")
-        # Pausing NEVER closes positions, cancels orders, mutates balance, or changes timestamp
         if self.clock.status == ReplayStatus.PLAYING:
             self.clock.status = ReplayStatus.PAUSED
-        return self.get_state_payload()
+        return self.get_state_payload(delta_only=delta_only)
 
     def switch_timeframe(self, new_timeframe: str) -> dict:
         """
-        CRITICAL REQUIREMENT: Switches chart timeframe WITHOUT resetting replay_ts,
-        positions, pending orders, balance, drawings, or trade history.
+        Switches chart timeframe WITHOUT resetting positions, pending orders, balance, drawings, or trade history.
+        If switching to 1m or 5m while replay_ts is older than the 6-month limit, advances replay_ts into the
+        valid 6-month window so 1m/5m never expose >6M data or an empty chart.
         """
         if self.clock is None:
             raise ValueError("Replay not initialized.")
         self.clock.set_timeframe(new_timeframe)
-        return self.get_state_payload()
+        tf_min_ts, tf_max_ts = self.data_store.get_timeframe_bounds(self.clock.symbol, new_timeframe)
+        note = None
+        if new_timeframe in ("1m", "5m") and self.clock.current_ts < tf_min_ts:
+            df = self.data_store.load_bars(self.clock.symbol)
+            times = df["time"].to_numpy(dtype=np.int64)
+            target = min(tf_max_ts, tf_min_ts + 7 * 86400)
+            idx = int(np.searchsorted(times, target, side="right")) - 1
+            min_i = int(np.searchsorted(times, tf_min_ts, side="left"))
+            self.clock.current_ts = int(times[max(min_i, min(idx, len(times) - 1))])
+            self.clock.end_ts = max(self.clock.end_ts, tf_max_ts)
+            note = f"{new_timeframe} timeframe is limited to 6 months of historical data; moved cursor into 6M window."
+        payload = self.get_state_payload()
+        if note and not payload.get("timeframe_warning"):
+            payload["timeframe_warning"] = note
+        return payload
 
-    def set_update_interval(self, interval: str) -> dict:
+    def set_update_interval(self, interval: str, delta_only: bool = False) -> dict:
         if self.clock is None:
             raise ValueError("Replay not initialized.")
         self.clock.set_update_interval(interval)
-        return self.get_state_payload()
+        return self.get_state_payload(delta_only=delta_only)
 
-    def set_speed(self, speed: float) -> dict:
+    def set_speed(self, speed: float, delta_only: bool = False) -> dict:
         if self.clock is None:
             raise ValueError("Replay not initialized.")
         self.clock.set_speed(speed)
-        return self.get_state_payload()
+        return self.get_state_payload(delta_only=delta_only)
 
-    def step_forward(self) -> dict:
-        """
-        Deterministic 13-step replay pipeline:
-        1. Save pre-step snapshot (enables exact Step Backward).
-        2. Read next eligible historical bars between (prev_ts, next_ts].
-        3. Advance authoritative replay clock.
-        4. For each newly revealed underlying 1m bar in chronological order:
-           evaluate pending orders -> trailing stops -> liquidation -> SL/TP -> equity/margin.
-        5. Reconstruct developing candles & indicators strictly <= current_ts.
-        """
+    def step_forward(self, delta_only: bool = False) -> dict:
         if self.clock is None:
             raise ValueError("Replay not initialized.")
         if self.clock.status == ReplayStatus.COMPLETED:
-            return self.get_state_payload()
+            return self.get_state_payload(delta_only=delta_only)
 
         df = self.data_store.load_bars(self.clock.symbol)
         times = df["time"].to_numpy(dtype=np.int64)
@@ -234,7 +237,7 @@ class ReplayEngine:
 
         if cur_idx >= len(times) - 1 or self.clock.current_ts >= self.clock.end_ts:
             self.clock.status = ReplayStatus.COMPLETED
-            return self.get_state_payload()
+            return self.get_state_payload(delta_only=delta_only)
 
         self._push_snapshot()
 
@@ -251,8 +254,6 @@ class ReplayEngine:
             next_idx = max(cur_idx, end_i)
             new_ts = int(times[next_idx])
 
-        # Process every newly revealed base bar strictly in chronological order so playback speed
-        # and chart timeframe NEVER alter trade outcomes!
         newly_revealed = df.iloc[cur_idx + 1 : next_idx + 1]
         triggered_trades = []
         for row in newly_revealed.itertuples(index=False):
@@ -272,7 +273,6 @@ class ReplayEngine:
             )
             triggered_trades.extend([t.to_dict() for t in closed])
 
-        # Update synchronized charts' mark prices (strictly <= new_ts, respecting each market calendar!)
         if self.sync_mode == "ALL_CHARTS":
             for panel in self.sync_charts:
                 psym = panel["symbol"]
@@ -295,16 +295,11 @@ class ReplayEngine:
         if new_ts >= self.clock.end_ts or next_idx >= len(times) - 1:
             self.clock.status = ReplayStatus.COMPLETED
 
-        payload = self.get_state_payload()
+        payload = self.get_state_payload(delta_only=delta_only)
         payload["newly_closed_trades"] = triggered_trades
         return payload
 
     def step_backward(self) -> dict:
-        """
-        True state-reconstructing Step Backward:
-        Restores exact prior snapshot (candles, indicators, open positions, pending orders,
-        account balance, realized/unrealized P&L, trade history, ledger, liquidation state).
-        """
         if self.clock is None:
             raise ValueError("Replay not initialized.")
         if not self.history_stack:
@@ -336,8 +331,8 @@ class ReplayEngine:
         for idx, p in enumerate(panels):
             sym = p["symbol"]
             tf = p["timeframe"]
-            vis = self.data_store.get_bars_up_to(sym, self.clock.current_ts)
-            candles, warn = aggregate_candles_strict(vis, tf, self.clock.current_ts, max_bars=800)
+            vis = self.data_store.get_bars_for_timeframe(sym, tf, self.clock.current_ts)
+            candles, warn = aggregate_candles_strict(vis, tf, self.clock.current_ts, max_bars=DEFAULT_MAX_CHART_BARS)
             p_inds = [
                 compute_indicator(candles, cfg["name"], cfg.get("params", {}), visible=bool(cfg.get("visible", True)))
                 for cfg in (p.get("indicators") if p.get("indicators") is not None else self.active_indicators)
@@ -356,12 +351,52 @@ class ReplayEngine:
             })
         return out
 
-    def get_state_payload(self, max_bars: int = 1200) -> dict:
+    def get_state_payload(self, max_bars: int = DEFAULT_MAX_CHART_BARS, delta_only: bool = False) -> dict:
         if self.clock is None:
             return {"status": ReplayStatus.IDLE.value, "candles": []}
 
-        vis = self.data_store.get_bars_up_to(self.clock.symbol, self.clock.current_ts)
-        candles, tf_warning = aggregate_candles_strict(vis, self.clock.chart_timeframe, self.clock.current_ts, max_bars=max_bars)
+        tf = self.clock.chart_timeframe
+        tf_sec = SUPPORTED_TIMEFRAMES[tf]
+        vis = self.data_store.get_bars_for_timeframe(self.clock.symbol, tf, self.clock.current_ts)
+
+        if delta_only and not vis.empty:
+            # Slice recent tail (enough for indicator warmup + developing candle update) for <5ms live stepping
+            warmup_sec = max(tf_sec * 250, 7 * 86400)
+            min_tail_ts = self.clock.current_ts - warmup_sec
+            v_times = vis["time"].to_numpy(dtype=np.int64)
+            tail_start = int(np.searchsorted(v_times, min_tail_ts, side="left"))
+            vis_tail = vis.iloc[tail_start:]
+            tail_candles, tf_warning = aggregate_candles_strict(vis_tail, tf, self.clock.current_ts, max_bars=300)
+            current_price = tail_candles[-1]["close"] if tail_candles else None
+            if current_price is not None:
+                self.mark_prices[self.clock.symbol] = D(current_price)
+
+            indicators_delta = []
+            for cfg in self.active_indicators:
+                ind_res = compute_indicator(tail_candles, cfg["name"], cfg.get("params", {}), visible=bool(cfg.get("visible", True)))
+                ind_res["series"] = {k: pts[-12:] for k, pts in ind_res["series"].items()}
+                indicators_delta.append(ind_res)
+
+            return {
+                "mode": "HISTORICAL_REPLAY",
+                "is_delta": True,
+                "clock": self.clock.to_dict(),
+                "current_price": current_price,
+                "timeframe_warning": tf_warning,
+                "candles": [],
+                "candles_delta": tail_candles[-12:],
+                "indicators_delta": indicators_delta,
+                "positions": [p.to_dict(self.mark_prices.get(p.symbol, p.entry_price)) for p in self.trading.positions],
+                "pending_orders": [o.to_dict() for o in self.trading.pending_orders],
+                "cancelled_orders": [o.to_dict() for o in self.trading.cancelled_orders],
+                "trades": [t.to_dict() for t in self.trading.trades],
+                "analytics": self.trading.analytics(self.mark_prices),
+                "can_step_backward": len(self.history_stack) > 0,
+                "sync_mode": self.sync_mode,
+                "multi_chart_panels": self.get_multi_chart_state() if len(self.sync_charts) > 1 else [],
+            }
+
+        candles, tf_warning = aggregate_candles_strict(vis, tf, self.clock.current_ts, max_bars=max_bars)
         current_price = candles[-1]["close"] if candles else None
         if current_price is not None:
             self.mark_prices[self.clock.symbol] = D(current_price)
@@ -372,6 +407,7 @@ class ReplayEngine:
 
         return {
             "mode": "HISTORICAL_REPLAY",
+            "is_delta": False,
             "clock": self.clock.to_dict(),
             "current_price": current_price,
             "timeframe_warning": tf_warning,

@@ -3,7 +3,7 @@ import {
   Activity, BookOpen, ChevronDown, ChevronUp, Compass, Eye, EyeOff,
   LineChart, List, MoreHorizontal, PenTool, Plus, Redo2, Undo2, User, X,
 } from 'lucide-react';
-import { api } from '../services/api/client';
+import { api, mergeReplayState } from '../services/api/client';
 import { CandlestickChart } from '../features/chart/components/CandlestickChart';
 import { FloatingDrawingPill } from '../features/drawings/components/FloatingDrawingPill';
 import { ReplayBar } from '../features/replay/components/ReplayBar';
@@ -77,15 +77,20 @@ export default function App() {
   const bid = price !== null ? price - spread / 2 : null;
   const ask = price !== null ? price + spread / 2 : null;
 
+  const applyState = useCallback((incoming: ReplayStatePayload) => {
+    setState((prev) => mergeReplayState(prev, incoming));
+  }, []);
+
   const initReplay = useCallback(
     async (sym: string, mode: 'DATE_TIME' | 'FIRST_DAY' | 'RANDOM_BAR' | 'SELECT_BAR' | 'LATEST' = 'DATE_TIME', startTs?: number) => {
       try {
         setErrorMsg(null);
+        const effWin = (timeframe === '1m' || timeframe === '5m') && ['1Y', '2Y', '3Y'].includes(rangeWindow) ? '6M' : rangeWindow;
         const res = await api.startReplay({
           symbol: sym,
           mode,
           start_ts: startTs,
-          range_window: rangeWindow,
+          range_window: effWin,
           timeframe,
           update_interval: updateInterval,
           speed,
@@ -110,16 +115,22 @@ export default function App() {
 
   useEffect(() => {
     if (!isPlaying) return;
-    const ms = Math.max(40, Math.round(1000 / Math.max(0.25, speed)));
+    const ms = Math.max(60, Math.round(1000 / Math.max(0.25, speed)));
+    let inFlight = false;
     const id = window.setInterval(async () => {
+      if (inFlight) return;
+      inFlight = true;
       try {
-        setState(await api.stepForward());
+        const next = await api.stepForward();
+        applyState(next);
       } catch {
-        await api.pause().then(setState).catch(() => {});
+        await api.pause().then(applyState).catch(() => {});
+      } finally {
+        inFlight = false;
       }
     }, ms);
     return () => window.clearInterval(id);
-  }, [isPlaying, speed]);
+  }, [isPlaying, speed, applyState]);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -127,10 +138,10 @@ export default function App() {
       if (tag === 'input' || tag === 'textarea' || tag === 'select') return;
       if (e.shiftKey && e.key === 'ArrowDown') {
         e.preventDefault();
-        (isPlaying ? api.pause() : api.play()).then(setState).catch(() => {});
+        (isPlaying ? api.pause() : api.play()).then(applyState).catch(() => {});
       } else if (e.shiftKey && e.key === 'ArrowRight') {
         e.preventDefault();
-        api.stepForward().then(setState).catch(() => {});
+        api.stepForward().then(applyState).catch(() => {});
       } else if (e.shiftKey && e.key === 'ArrowLeft') {
         e.preventDefault();
         api.stepBackward().then(setState).catch(() => {});
@@ -272,6 +283,8 @@ export default function App() {
             cutMode={cutMode}
             canStepBack={!!state.can_step_backward}
             speed={speed}
+            timeframe={timeframe}
+            candleCount={state.candles.length}
             rangeWindow={rangeWindow}
             updateInterval={updateInterval}
             currentTs={state.clock?.current_ts}
@@ -289,15 +302,15 @@ export default function App() {
             }}
             onChangeInterval={async (iv) => {
               setUpdateInterval(iv);
-              setState(await api.setUpdateInterval(iv));
+              applyState(await api.setUpdateInterval(iv));
             }}
             onStepBack={async () => setState(await api.stepBackward())}
-            onTogglePlay={async () => setState(isPlaying ? await api.pause() : await api.play())}
-            onStepForward={async () => setState(await api.stepForward())}
+            onTogglePlay={async () => applyState(isPlaying ? await api.pause() : await api.play())}
+            onStepForward={async () => applyState(await api.stepForward())}
             onRestart={async () => setState(await api.restart())}
             onChangeSpeed={async (s) => {
               setSpeed(s);
-              setState(await api.setSpeed(s));
+              applyState(await api.setSpeed(s));
             }}
             onSaveSession={async () => {
               const n = window.prompt('Save Session:', `${symbol} ${new Date().toISOString().slice(0, 10)}`);
@@ -576,6 +589,11 @@ export default function App() {
                         onClick={async () => {
                           setShowTfMenu(false);
                           setTimeframe(tf);
+                          if (tf === '1m' || tf === '5m') {
+                            if (['1Y', '2Y', '3Y'].includes(rangeWindow)) setRangeWindow('6M');
+                          } else if (rangeWindow === '6M') {
+                            setRangeWindow('3Y');
+                          }
                           setState(await api.switchTimeframe(tf));
                         }}
                         className={`px-2 py-1 rounded-lg text-xs font-bold ${timeframe === tf ? 'bg-[#2962ff] text-white' : 'hover:bg-gray-100'}`}

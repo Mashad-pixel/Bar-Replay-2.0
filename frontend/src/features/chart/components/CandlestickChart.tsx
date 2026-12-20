@@ -33,7 +33,7 @@ interface Props {
 const DRAW_PALETTE = ['#2962ff', '#089981', '#f23645', '#f59e0b', '#a855f7', '#d1d4dc'];
 
 export const CandlestickChart: React.FC<Props> = ({
-  candles, indicators, chartType, precision, positions, symbol, accountBalance,
+  candles, indicators, chartType, precision, positions, symbol, timeframeLabel, accountBalance,
   cutMode, activeTool, drawings, compact = false,
   onSelectStartBar, onAddDrawing, onUpdateDrawing, onDeleteDrawing, onModifyPosition, onClosePosition, onExecuteFromTool,
 }) => {
@@ -87,9 +87,11 @@ export const CandlestickChart: React.FC<Props> = ({
     if (!candles.length) return;
     const v = viewRef.current;
     const prevLen = (v as any).prevLen || 0;
-    if (v.sym !== symbol) {
+    const prevTf = (v as any).tf || '';
+    if (v.sym !== symbol || prevTf !== timeframeLabel) {
       v.sym = symbol;
-      const show = Math.min(candles.length, 90);
+      (v as any).tf = timeframeLabel;
+      const show = Math.min(candles.length, 120);
       v.startIdx = Math.max(0, candles.length - show);
       v.endIdx = candles.length + Math.max(4, show * 0.08);
       v.autoY = true;
@@ -97,7 +99,7 @@ export const CandlestickChart: React.FC<Props> = ({
       const delta = candles.length - prevLen;
       const span = Math.max(10, v.endIdx - v.startIdx);
       if (Math.abs(delta) > 25) {
-        const show = Math.min(candles.length, 90);
+        const show = Math.min(candles.length, 120);
         v.startIdx = Math.max(0, candles.length - show);
         v.endIdx = candles.length + Math.max(4, show * 0.08);
         v.autoY = true;
@@ -108,7 +110,7 @@ export const CandlestickChart: React.FC<Props> = ({
     }
     (v as any).prevLen = candles.length;
     draw();
-  }, [candles, symbol, draw]);
+  }, [candles, symbol, timeframeLabel, draw]);
 
   useEffect(() => {
     const el = wrapRef.current;
@@ -268,6 +270,29 @@ export const CandlestickChart: React.FC<Props> = ({
   };
 
   const selectedDrawing = drawings.find((d) => d.id === selectedId) || null;
+  const isShortTf = timeframeLabel === '1m' || timeframeLabel === '5m';
+  const zoomRanges: [string, number][] = isShortTf
+    ? [['Recent', 0], ['1W', 7 * 86400], ['1M', 30 * 86400], ['3M', 90 * 86400], ['6M', 183 * 86400]]
+    : [['Recent', 0], ['1M', 30 * 86400], ['6M', 183 * 86400], ['1Y', 365 * 86400], ['3Y', 1095 * 86400]];
+
+  const applyRangeZoom = (sec: number) => {
+    if (!candles.length) return;
+    const v = viewRef.current;
+    if (sec <= 0) {
+      const show = Math.min(candles.length, 120);
+      v.startIdx = Math.max(0, candles.length - show);
+      v.endIdx = candles.length + Math.max(4, show * 0.08);
+    } else {
+      const lastTs = candles[candles.length - 1].time;
+      const targetTs = lastTs - sec;
+      const sIdx = Math.max(0, timeToIdx(candles, targetTs));
+      const span = Math.max(10, candles.length - sIdx);
+      v.startIdx = sIdx;
+      v.endIdx = candles.length + Math.max(4, Math.round(span * 0.03));
+    }
+    v.autoY = true;
+    draw();
+  };
 
   return (
     <div ref={wrapRef} className="relative flex-1 min-w-0 min-h-0 bg-[#0c0f14] select-none overflow-hidden">
@@ -321,6 +346,21 @@ export const CandlestickChart: React.FC<Props> = ({
           <button onClick={() => { onDeleteDrawing(selectedDrawing.id); setSelectedId(null); }} className="p-1 rounded hover:bg-red-50 text-[#f23645]">
             <Trash2 size={12} />
           </button>
+        </div>
+      )}
+
+      {candles.length > 0 && (
+        <div className="absolute bottom-8 left-3 z-20 flex items-center gap-1 bg-[#131823]/90 border border-white/10 rounded-lg px-1.5 py-1 text-[10px] font-semibold">
+          {zoomRanges.map(([lbl, sec]) => (
+            <button
+              key={lbl}
+              onClick={() => applyRangeZoom(sec)}
+              className="px-1.5 py-0.5 rounded hover:bg-[#2962ff] text-[#cbd5e1] hover:text-white transition"
+              title={lbl === 'Recent' ? 'Zoom to latest 120 candles' : `View ${lbl} of previous candles`}
+            >
+              {lbl}
+            </button>
+          ))}
         </div>
       )}
 

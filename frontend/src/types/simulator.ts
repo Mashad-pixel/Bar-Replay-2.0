@@ -191,12 +191,15 @@ export interface MultiChartPanelState {
 
 export interface ReplayStatePayload {
   mode?: string;
+  is_delta?: boolean;
   clock?: ReplayClock;
   current_price?: number | null;
   timeframe_warning?: string | null;
   candle_count?: number;
   candles: Candle[];
+  candles_delta?: Candle[];
   indicators?: IndicatorOutput[];
+  indicators_delta?: IndicatorOutput[];
   positions?: OpenPosition[];
   pending_orders?: PendingOrder[];
   trades?: TradeRecord[];

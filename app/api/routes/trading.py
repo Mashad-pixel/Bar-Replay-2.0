@@ -1,7 +1,8 @@
+import json
 from decimal import Decimal
 from typing import Optional
 from fastapi import APIRouter, Depends, HTTPException
-from fastapi.responses import StreamingResponse
+from fastapi.responses import Response, StreamingResponse
 from ...schemas.requests import AccountCreateReq, OrderCreateReq, PendingOrderModifyReq, PositionCloseReq, PositionModifyReq
 from ...trading.trade_journal import filter_and_sort_trades, trades_to_csv
 from ...trading.trading_engine import PaperTradingEngine
@@ -10,12 +11,16 @@ from ..dependencies import get_engine, resolve_uid
 router = APIRouter(prefix="/api", tags=["trading"])
 
 
+def _fast_json(payload) -> Response:
+    return Response(content=json.dumps(payload, separators=(",", ":")), media_type="application/json")
+
+
 @router.post("/account/new")
 def create_account(req: AccountCreateReq, uid: str = Depends(resolve_uid)):
     eng = get_engine(uid)
     try:
         eng.trading = PaperTradingEngine(initial_capital=Decimal(str(req.initial_capital)), account_name=req.name)
-        return eng.get_state_payload()
+        return _fast_json(eng.get_state_payload())
     except Exception as exc:
         raise HTTPException(status_code=400, detail=str(exc))
 
@@ -40,7 +45,7 @@ def place_order(req: OrderCreateReq, uid: str = Depends(resolve_uid)):
             trailing_stop_distance=Decimal(str(req.trailing_stop_distance)) if req.trailing_stop_distance is not None else None,
             mark_prices=eng.mark_prices,
         )
-        return {**res, "state": eng.get_state_payload()}
+        return _fast_json({**res, "state": eng.get_state_payload()})
     except Exception as exc:
         raise HTTPException(status_code=400, detail=str(exc))
 
@@ -56,7 +61,7 @@ def modify_order(order_id: str, req: PendingOrderModifyReq, uid: str = Depends(r
             stop_loss=Decimal(str(req.stop_loss)) if req.stop_loss is not None else None,
             take_profit=Decimal(str(req.take_profit)) if req.take_profit is not None else None,
         )
-        return eng.get_state_payload()
+        return _fast_json(eng.get_state_payload())
     except Exception as exc:
         raise HTTPException(status_code=400, detail=str(exc))
 
@@ -65,7 +70,7 @@ def modify_order(order_id: str, req: PendingOrderModifyReq, uid: str = Depends(r
 def cancel_order(order_id: str, uid: str = Depends(resolve_uid)):
     try:
         get_engine(uid).trading.cancel_pending_order(order_id)
-        return get_engine(uid).get_state_payload()
+        return _fast_json(get_engine(uid).get_state_payload())
     except Exception as exc:
         raise HTTPException(status_code=404, detail=str(exc))
 
@@ -84,7 +89,7 @@ def modify_position(position_id: str, req: PositionModifyReq, uid: str = Depends
             trailing_stop_distance=Decimal(str(req.trailing_stop_distance)) if req.trailing_stop_distance is not None else None,
             breakeven=req.breakeven,
         )
-        return eng.get_state_payload()
+        return _fast_json(eng.get_state_payload())
     except Exception as exc:
         raise HTTPException(status_code=404, detail=str(exc))
 
@@ -103,7 +108,7 @@ def close_position(position_id: str, req: PositionCloseReq, uid: str = Depends(r
         close_fraction=Decimal(str(req.fraction)), session_id=eng.clock.session_id,
         update_interval=eng.clock.replay_update_interval,
     )
-    return {"trade": trade.to_dict(), "state": eng.get_state_payload()}
+    return _fast_json({"trade": trade.to_dict(), "state": eng.get_state_payload()})
 
 
 @router.post("/positions/{position_id}/reverse")
@@ -121,7 +126,7 @@ def reverse_position(position_id: str, uid: str = Depends(resolve_uid)):
             session_id=eng.clock.session_id, update_interval=eng.clock.replay_update_interval,
             mark_prices=eng.mark_prices,
         )
-        return {**res, "state": eng.get_state_payload()}
+        return _fast_json({**res, "state": eng.get_state_payload()})
     except Exception as exc:
         raise HTTPException(status_code=400, detail=str(exc))
 
