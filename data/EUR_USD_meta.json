@@ -1,0 +1,21 @@
+{
+  "raw_rows": 15405,
+  "valid_rows": 15398,
+  "duplicates_removed": 0,
+  "invalid_ohlc_removed": 7,
+  "invalid_timestamp_removed": 0,
+  "missing_gaps_count": 263,
+  "weekend_breaks_count": 103,
+  "has_volume": false,
+  "volume_type": "unavailable",
+  "provider": "yfinance_3y_intraday",
+  "start_ts": 1703116800,
+  "end_ts": 1797632100,
+  "detected_resolution_sec": 3600,
+  "status": "WARNINGS",
+  "warnings": [
+    "Removed 7 rows violating OHLC bounds (high < open/close/low or low > open/close/high).",
+    "Detected 263 non-weekend missing data gap(s). Gaps are preserved\u2014never fabricated.",
+    "Source did not supply positive volume values; volume left unfabricated."
+  ]
+}

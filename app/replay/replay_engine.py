@@ -129,22 +129,23 @@ class ReplayEngine:
                 idx = max(0, min(idx, len(times) - 1))
                 chosen_ts = int(times[idx])
             else:
-                # Default initial view: show rich historical context (up to ~120 chart candles after eff_start,
-                # or at least 60% into small datasets) while leaving forward bars ready to replay, so the chart
-                # never opens with just 1 single candle!
+                # Default initial view: start ~120 chart candles BEFORE the latest bar so the user sees
+                # 120 recent intraday/historical candles immediately and can replay forward or select any bar
+                # across the entire 3-year dataset!
                 start_i = int(np.searchsorted(times, eff_start, side="left"))
                 end_i = max(start_i, int(np.searchsorted(times, eff_end, side="right")) - 1)
                 span_bars = end_i - start_i
                 tf_sec = SUPPORTED_TIMEFRAMES[timeframe]
-                base_res = int(np.median(np.diff(times[: min(len(times), 500)]))) if len(times) > 1 else 60
-                base_res = max(1, base_res)
-                bars_for_120_candles = max(warmup_bars, int((120 * tf_sec) // base_res))
+                tail_slice = times[max(0, end_i - 500) : end_i + 1]
+                tail_res = int(np.median(np.diff(tail_slice))) if len(tail_slice) > 1 else 60
+                tail_res = max(1, tail_res)
+                bars_back_for_replay = max(warmup_bars, int((60 * tf_sec) // tail_res))
                 if span_bars <= 5:
                     chosen_idx = end_i
-                elif bars_for_120_candles < span_bars:
-                    chosen_idx = start_i + bars_for_120_candles
+                elif bars_back_for_replay < span_bars:
+                    chosen_idx = max(start_i + warmup_bars, end_i - bars_back_for_replay)
                 else:
-                    chosen_idx = start_i + max(1, int(span_bars * 0.7))
+                    chosen_idx = start_i + max(1, int(span_bars * 0.75))
                 chosen_ts = int(times[min(chosen_idx, len(times) - 1)])
 
         if reset_account:

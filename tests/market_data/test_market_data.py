@@ -34,12 +34,17 @@ class TestMarketData(unittest.TestCase):
             self.assertEqual(int(datetime_series_to_unix_seconds(s).iloc[0]), expected)
 
     def test_t_minus_1_window_and_bundled_csvs(self):
+        import shutil
         ref = datetime(2026, 12, 19, 14, 0, 0, tzinfo=timezone.utc)
         s_dt, e_dt = compute_t_minus_1_3y_window(reference_utc=ref, years=3)
         self.assertEqual(e_dt.strftime("%Y-%m-%d"), "2026-12-18")
         self.assertEqual(s_dt.strftime("%Y-%m-%d"), "2023-12-19")
         data_dir = Path(__file__).resolve().parent.parent.parent / "data"
-        st = MarketDataStore(data_dir=data_dir)
-        self.assertAlmostEqual(float(st.load_bars("XAU/USD")["close"].iloc[-1]), 3657.40, places=2)
-        self.assertAlmostEqual(float(st.load_bars("XAG/USD")["close"].iloc[-1]), 42.899, places=3)
-        self.assertAlmostEqual(float(st.load_bars("USOIL")["close"].iloc[-1]), 81.05, places=2)
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_dir = Path(tmp)
+            for f in data_dir.glob("SAMPLE_*.csv"):
+                shutil.copy2(f, tmp_dir / f.name)
+            st = MarketDataStore(data_dir=tmp_dir)
+            self.assertAlmostEqual(float(st.load_bars("XAU/USD")["close"].iloc[-1]), 3657.40, places=2)
+            self.assertAlmostEqual(float(st.load_bars("XAG/USD")["close"].iloc[-1]), 42.899, places=3)
+            self.assertAlmostEqual(float(st.load_bars("USOIL")["close"].iloc[-1]), 81.05, places=2)

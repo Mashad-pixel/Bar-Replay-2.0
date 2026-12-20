@@ -6,9 +6,7 @@ data/processed/
 data/.dukascopy-cache/
 data/historical/raw/
 data/historical/processed/
-data/*_base.parquet
 data/*_base.csv
-data/*_meta.json
 
 # Python
 __pycache__/
