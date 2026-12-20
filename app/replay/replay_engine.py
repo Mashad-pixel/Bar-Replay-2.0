@@ -110,6 +110,9 @@ class ReplayEngine:
         if mode_u == "FIRST_DAY":
             idx = int(np.searchsorted(times, eff_start, side="left"))
             chosen_ts = int(times[min(idx, len(times) - 1)])
+        elif mode_u == "LATEST":
+            idx = int(np.searchsorted(times, eff_end, side="right")) - 1
+            chosen_ts = int(times[max(0, min(idx, len(times) - 1))])
         elif mode_u == "RANDOM_BAR":
             lo_idx = int(np.searchsorted(times, eff_start, side="left")) + warmup_bars
             hi_idx = int(np.searchsorted(times, eff_end, side="right")) - 2
@@ -120,10 +123,29 @@ class ReplayEngine:
             chosen_idx = rng.randint(lo_idx, hi_idx)
             chosen_ts = int(times[chosen_idx])
         else:
-            target = int(start_ts) if start_ts is not None else eff_start
-            idx = int(np.searchsorted(times, target, side="right")) - 1
-            idx = max(0, min(idx, len(times) - 1))
-            chosen_ts = int(times[idx])
+            if start_ts is not None:
+                target = int(start_ts)
+                idx = int(np.searchsorted(times, target, side="right")) - 1
+                idx = max(0, min(idx, len(times) - 1))
+                chosen_ts = int(times[idx])
+            else:
+                # Default initial view: show rich historical context (up to ~120 chart candles after eff_start,
+                # or at least 60% into small datasets) while leaving forward bars ready to replay, so the chart
+                # never opens with just 1 single candle!
+                start_i = int(np.searchsorted(times, eff_start, side="left"))
+                end_i = max(start_i, int(np.searchsorted(times, eff_end, side="right")) - 1)
+                span_bars = end_i - start_i
+                tf_sec = SUPPORTED_TIMEFRAMES[timeframe]
+                base_res = int(np.median(np.diff(times[: min(len(times), 500)]))) if len(times) > 1 else 60
+                base_res = max(1, base_res)
+                bars_for_120_candles = max(warmup_bars, int((120 * tf_sec) // base_res))
+                if span_bars <= 5:
+                    chosen_idx = end_i
+                elif bars_for_120_candles < span_bars:
+                    chosen_idx = start_i + bars_for_120_candles
+                else:
+                    chosen_idx = start_i + max(1, int(span_bars * 0.7))
+                chosen_ts = int(times[min(chosen_idx, len(times) - 1)])
 
         if reset_account:
             self.trading = PaperTradingEngine(

@@ -17,6 +17,7 @@ interface Props {
   currentTs?: number;
   onToggleCut: () => void;
   onFirstDay: () => void;
+  onLatestBar?: () => void;
   onRandomBar: () => void;
   onSelectDate: (isoDate: string) => void;
   onChangeWindow: (w: string) => void;
@@ -41,6 +42,7 @@ export const ReplayBar: React.FC<Props> = ({
   currentTs,
   onToggleCut,
   onFirstDay,
+  onLatestBar,
   onRandomBar,
   onSelectDate,
   onChangeWindow,
@@ -81,6 +83,16 @@ export const ReplayBar: React.FC<Props> = ({
       >
         First Day
       </button>
+
+      {onLatestBar && (
+        <button
+          onClick={onLatestBar}
+          className="px-2 py-1 rounded-lg bg-[#1e2636] hover:bg-[#2a3449] text-white whitespace-nowrap"
+          title="Show full loaded history up to latest bar (then use Select Bar to cut anywhere)"
+        >
+          Full History
+        </button>
+      )}
 
       <button
         onClick={onRandomBar}

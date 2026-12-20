@@ -81,7 +81,7 @@ export const api = {
 
   startReplay: (body: {
     symbol: string;
-    mode?: 'SELECT_BAR' | 'DATE_TIME' | 'FIRST_DAY' | 'RANDOM_BAR';
+    mode?: 'SELECT_BAR' | 'DATE_TIME' | 'FIRST_DAY' | 'RANDOM_BAR' | 'LATEST';
     start_ts?: number;
     range_window?: string;
     range_start_ts?: number;

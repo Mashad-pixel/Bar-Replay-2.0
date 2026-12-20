@@ -12,6 +12,19 @@ from .data_validator import DataQualityReport, parse_csv_bytes, validate_and_cle
 from ..core.config import DATA_DIR
 DATA_DIR.mkdir(parents=True, exist_ok=True)
 
+DUKASCOPY_PREFIX_MAP = {
+    "EUR/USD": "eurusd",
+    "GBP/USD": "gbpusd",
+    "USD/JPY": "usdjpy",
+    "AUD/USD": "audusd",
+    "USD/CHF": "usdchf",
+    "NZD/USD": "nzdusd",
+    "USD/INR": "usdinr",
+    "XAU/USD": "xauusd",
+    "XAG/USD": "xagusd",
+    "USOIL": "lightcmdusd",
+}
+
 HISTORY_WINDOW_SECONDS = {
     "1D": 86400,
     "1W": 7 * 86400,
@@ -85,6 +98,44 @@ class MarketDataStore(HistoricalDataProvider):
             evict = self._lru.pop(0)
             self._cache.pop(evict, None)
 
+    def _find_dukascopy_raw_csvs(self, symbol: str) -> List[Path]:
+        """
+        Auto-discovers raw CSV files downloaded via `npx dukascopy-node` (which saves
+        to `./download/<id>-m1-bid-*.csv` by default) or placed in `data/raw/<cat>/<SYM>/`,
+        `data/historical/raw/`, or `data/`.
+        """
+        proc_folder = safe_filename(symbol).replace("_", "")
+        duka_id = DUKASCOPY_PREFIX_MAP.get(symbol, proc_folder.lower())
+        project_root = self.data_dir.parent
+
+        search_dirs = [
+            project_root / "download",
+            self.data_dir / "download",
+            self.data_dir / "raw" / "forex" / proc_folder,
+            self.data_dir / "raw" / "metals" / proc_folder,
+            self.data_dir / "raw" / "commodities" / proc_folder,
+            self.data_dir / "historical" / "raw",
+            project_root.parent / "download",
+            project_root.parent / "replaydesk-data" / "download",
+        ]
+
+        matches: List[Path] = []
+        seen = set()
+        prefixes = (duka_id.lower(), proc_folder.lower())
+        for d in search_dirs:
+            if not d.is_dir():
+                continue
+            for f in sorted(d.glob("*.csv")):
+                low = f.name.lower()
+                if low.startswith("sample_"):
+                    continue
+                if any(low == f"{p}.csv" or low.startswith(f"{p}-") or low.startswith(f"{p}_") for p in prefixes):
+                    rp = str(f.resolve())
+                    if rp not in seen:
+                        seen.add(rp)
+                        matches.append(f)
+        return matches
+
     def load_bars(self, symbol: str) -> pd.DataFrame:
         spec = get_instrument(symbol)
         key = spec.symbol
@@ -116,10 +167,28 @@ class MarketDataStore(HistoricalDataProvider):
             df = pd.read_parquet(pq)
         elif csv.exists():
             df = parse_csv_bytes(csv.read_bytes())
-        elif sample.exists():
-            df = parse_csv_bytes(sample.read_bytes())
         else:
-            return pd.DataFrame(columns=["time", "open", "high", "low", "close", "volume"])
+            raw_duka_files = self._find_dukascopy_raw_csvs(key)
+            if raw_duka_files:
+                frames = [parse_csv_bytes(f.read_bytes()) for f in raw_duka_files]
+                combined = pd.concat(frames, ignore_index=True) if len(frames) > 1 else frames[0]
+                clean, report = validate_and_clean_ohlcv(combined, provider="dukascopy_auto_discovered", volume_type=spec.volume_type)
+                # Cache as snappy Parquet so future loads are instant (<50ms for 1M+ bars)
+                if not clean.empty:
+                    try:
+                        if _has_parquet():
+                            clean.to_parquet(pq, index=False, compression="snappy")
+                        else:
+                            clean.to_csv(csv, index=False)
+                        self._meta_path(key).write_text(json.dumps(report.to_dict(), indent=2), encoding="utf-8")
+                    except Exception:
+                        pass
+                self._touch(key, clean)
+                return clean
+            elif sample.exists():
+                df = parse_csv_bytes(sample.read_bytes())
+            else:
+                return pd.DataFrame(columns=["time", "open", "high", "low", "close", "volume"])
 
         clean, _ = validate_and_clean_ohlcv(df, provider=self.provider_name(), volume_type=spec.volume_type)
         self._touch(key, clean)

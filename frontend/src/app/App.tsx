@@ -78,7 +78,7 @@ export default function App() {
   const ask = price !== null ? price + spread / 2 : null;
 
   const initReplay = useCallback(
-    async (sym: string, mode: 'DATE_TIME' | 'FIRST_DAY' | 'RANDOM_BAR' | 'SELECT_BAR' = 'DATE_TIME', startTs?: number) => {
+    async (sym: string, mode: 'DATE_TIME' | 'FIRST_DAY' | 'RANDOM_BAR' | 'SELECT_BAR' | 'LATEST' = 'DATE_TIME', startTs?: number) => {
       try {
         setErrorMsg(null);
         const res = await api.startReplay({
@@ -277,6 +277,7 @@ export default function App() {
             currentTs={state.clock?.current_ts}
             onToggleCut={() => setCutMode((v) => !v)}
             onFirstDay={() => initReplay(symbol, 'FIRST_DAY')}
+            onLatestBar={() => initReplay(symbol, 'LATEST')}
             onRandomBar={() => initReplay(symbol, 'RANDOM_BAR')}
             onSelectDate={(iso) => {
               const ts = Math.floor(new Date(`${iso}T00:00:00Z`).getTime() / 1000);

@@ -1,4 +1,6 @@
 # Historical market data (keep locally, do not commit large datasets)
+download/
+data/download/
 data/raw/
 data/processed/
 data/.dukascopy-cache/

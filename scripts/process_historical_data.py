@@ -50,10 +50,22 @@ def write_bars_storage(df: pd.DataFrame, out_base: Path, prefer_parquet: bool = 
     return str(csv_path)
 
 
-def collect_raw_csv_files(raw_dir: Path) -> List[Path]:
-    if not raw_dir.exists():
-        return []
-    return sorted([p for p in raw_dir.rglob("*") if p.is_file() and p.suffix.lower() in (".csv", ".txt")])
+def collect_raw_csv_files(raw_dir: Path, root_dir: Path = None, duka_id: str = None) -> List[Path]:
+    found: List[Path] = []
+    if raw_dir.exists():
+        found.extend([p for p in raw_dir.rglob("*") if p.is_file() and p.suffix.lower() in (".csv", ".txt")])
+    if not found and root_dir is not None and duka_id:
+        dl_dir = root_dir / "download"
+        if dl_dir.exists():
+            found.extend([
+                p for p in dl_dir.glob("*.csv")
+                if p.name.lower().startswith(f"{dukas_prefix(duka_id)}-") or p.name.lower() == f"{dukas_prefix(duka_id)}.csv"
+            ])
+    return sorted(found)
+
+
+def dukas_prefix(duka_id: str) -> str:
+    return duka_id.strip().lower()
 
 
 def process_instrument(
@@ -68,7 +80,7 @@ def process_instrument(
     needs_separate = bool(spec_entry.get("requires_separate_source", False))
 
     raw_dir = root_dir / "data" / "raw" / category / folder
-    csv_files = collect_raw_csv_files(raw_dir)
+    csv_files = collect_raw_csv_files(raw_dir, root_dir=root_dir, duka_id=spec_entry.get("dukascopy_id"))
 
     if not csv_files:
         return {
