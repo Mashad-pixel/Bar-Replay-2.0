@@ -74,6 +74,7 @@ class AccountCreateReq(BaseModel):
 
 class SessionSaveReq(BaseModel):
     name: str
+    drawings: Optional[List[Dict[str, Any]]] = None
 
 
 class DrawingReq(BaseModel):

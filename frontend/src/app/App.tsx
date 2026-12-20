@@ -129,6 +129,12 @@ export default function App() {
   }, []);
 
   useEffect(() => {
+    if (!errorMsg) return;
+    const id = window.setTimeout(() => setErrorMsg(null), 6000);
+    return () => window.clearTimeout(id);
+  }, [errorMsg]);
+
+  useEffect(() => {
     if (!infoMsg) return;
     const id = window.setTimeout(() => setInfoMsg(null), 7000);
     return () => window.clearTimeout(id);
@@ -227,16 +233,16 @@ export default function App() {
     const onKey = (e: KeyboardEvent) => {
       const tag = (e.target as HTMLElement)?.tagName?.toLowerCase();
       if (tag === 'input' || tag === 'textarea' || tag === 'select') return;
-      if (e.shiftKey && e.key === 'ArrowDown') {
+      if (!liveMode && e.shiftKey && e.key === 'ArrowDown') {
         e.preventDefault();
         (isPlaying ? api.pause() : api.play()).then(applyState).catch(() => {});
-      } else if (e.shiftKey && e.key === 'ArrowRight') {
+      } else if (!liveMode && e.shiftKey && e.key === 'ArrowRight') {
         e.preventDefault();
         api.stepForward().then(applyState).catch(() => {});
-      } else if (e.shiftKey && e.key === 'ArrowLeft') {
+      } else if (!liveMode && e.shiftKey && e.key === 'ArrowLeft') {
         e.preventDefault();
         api.stepBackward().then(setState).catch(() => {});
-      } else if (e.key === 'Home') {
+      } else if (!liveMode && e.key === 'Home') {
         e.preventDefault();
         api.restart().then(setState).catch(() => {});
       } else if (e.key === 'Escape') {
@@ -250,7 +256,7 @@ export default function App() {
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [isPlaying]);
+  }, [isPlaying, liveMode, applyState]);
 
   const drawingsUnsaved = () => JSON.stringify(drawings) !== JSON.stringify(loadSavedDrawings(symbol));
 
@@ -439,14 +445,35 @@ export default function App() {
   };
 
   const handleRestoreSession = async (id: string) => {
-    const restored = await api.restoreSession(id);
-    if (restored.clock?.symbol) setSymbol(restored.clock.symbol);
-    if (restored.clock?.chart_timeframe) setTimeframe(restored.clock.chart_timeframe);
-    if (restored.clock?.replay_update_interval) setUpdateInterval(restored.clock.replay_update_interval);
-    if (restored.clock?.playback_speed) setSpeed(restored.clock.playback_speed);
-    if (restored.restored_drawings) setDrawings(restored.restored_drawings);
-    setState(restored);
-    setActiveView('chart');
+    try {
+      setErrorMsg(null);
+      setLiveMode(false);
+      const restored = await api.restoreSession(id);
+      const sym = restored.clock?.symbol || symbol;
+      if (restored.clock?.symbol) setSymbol(restored.clock.symbol);
+      if (restored.clock?.chart_timeframe) setTimeframe(restored.clock.chart_timeframe);
+      if (restored.clock?.replay_update_interval) setUpdateInterval(restored.clock.replay_update_interval);
+      if (restored.clock?.playback_speed) setSpeed(restored.clock.playback_speed);
+      if (restored.restored_drawings && restored.restored_drawings.length > 0) {
+        setDrawings(restored.restored_drawings);
+        writeSavedDrawings(sym, restored.restored_drawings);
+      } else {
+        setDrawings(loadSavedDrawings(sym));
+      }
+      setState(restored);
+      setActiveView('chart');
+    } catch (e) {
+      setErrorMsg(e instanceof Error ? e.message : 'Could not restore session');
+    }
+  };
+
+  const runAction = async (fn: () => Promise<void>) => {
+    try {
+      setErrorMsg(null);
+      await fn();
+    } catch (e) {
+      setErrorMsg(e instanceof Error ? e.message : 'Operation failed');
+    }
   };
 
   const acc = state.analytics?.account;
@@ -560,8 +587,10 @@ export default function App() {
                 onSaveSession={async () => {
                   const n = window.prompt('Save Session:', `${symbol} ${new Date().toISOString().slice(0, 10)}`);
                   if (n) {
-                    await api.saveSession(n);
+                    writeSavedDrawings(symbol, drawings);
+                    await api.saveSession(n, drawings);
                     setSessions(await api.listSessions());
+                    setInfoMsg(`Session "${n}" saved.`);
                   }
                 }}
                 onClose={() => guardDrawings(() => leaveReplay(true))}
@@ -635,17 +664,17 @@ export default function App() {
             )}
 
             {resumePrompt && (
-              <div className="absolute inset-0 z-50 flex items-center justify-center bg-black/50">
-                <div className="w-[300px] rounded-2xl bg-white text-[#131722] p-4 shadow-2xl">
-                  <div className="font-bold text-[15px]">Continue Bar Replay?</div>
-                  <div className="text-[12px] text-[#64748b] mt-1 font-mono">
+              <div className="absolute inset-0 z-50 flex items-center justify-center bg-black/60">
+                <div className="w-[300px] rounded-2xl border border-[#2c3548] bg-[#131823] text-white p-4 shadow-2xl">
+                  <div className="font-bold text-[14px]">Continue Bar Replay?</div>
+                  <div className="text-[11.5px] text-[#94a3b8] mt-1 font-mono">
                     {resumePrompt.symbol} · {resumePrompt.timeframe} · {new Date(resumePrompt.ts * 1000).toISOString().slice(0, 16).replace('T', ' ')} UTC
                   </div>
-                  <div className="mt-4 flex gap-2">
-                    <button onClick={() => continueLastReplay(resumePrompt)} className="flex-1 py-2 rounded-lg bg-[#2962ff] text-white font-semibold">
+                  <div className="mt-4 flex gap-2 text-xs">
+                    <button onClick={() => continueLastReplay(resumePrompt)} className="flex-1 py-1.5 rounded-lg bg-[#2962ff] hover:bg-[#1e53e5] text-white font-semibold">
                       Continue
                     </button>
-                    <button onClick={startNewReplay} className="flex-1 py-2 rounded-lg bg-gray-100 font-semibold">
+                    <button onClick={startNewReplay} className="flex-1 py-1.5 rounded-lg bg-[#1e2636] hover:bg-[#2a3449] text-[#cbd5e1] font-semibold">
                       Start new
                     </button>
                   </div>
@@ -761,8 +790,8 @@ export default function App() {
               onDeleteDrawing={async (id) => {
                 setDrawings((p) => p.filter((x) => x.id !== id));
               }}
-              onModifyPosition={async (posId, body) => setState(await api.modifyPosition(posId, body))}
-              onClosePosition={async (posId) => setState((await api.closePosition(posId, 1.0)).state)}
+              onModifyPosition={(posId, body) => runAction(async () => setState(await api.modifyPosition(posId, body)))}
+              onClosePosition={(posId) => runAction(async () => setState((await api.closePosition(posId, 1.0)).state))}
               onExecuteFromTool={(dir, sl, tp) => placeQuick(dir, sl, tp)}
             />
 
@@ -798,11 +827,11 @@ export default function App() {
               activeReplayTs={state.clock?.current_ts}
               onToggleOpen={() => setDockOpen(false)}
               onSelectTab={setDockTab}
-              onModifyPosition={async (id, b) => setState(await api.modifyPosition(id, b))}
-              onReversePosition={async (id) => setState((await api.reversePosition(id)).state)}
-              onClosePosition={async (id, f) => setState((await api.closePosition(id, f)).state)}
-              onModifyOrder={async (id, b) => setState(await api.modifyOrder(id, b))}
-              onCancelOrder={async (id) => setState(await api.cancelOrder(id))}
+              onModifyPosition={(id, b) => runAction(async () => setState(await api.modifyPosition(id, b)))}
+              onReversePosition={(id) => runAction(async () => setState((await api.reversePosition(id)).state))}
+              onClosePosition={(id, f) => runAction(async () => setState((await api.closePosition(id, f)).state))}
+              onModifyOrder={(id, b) => runAction(async () => setState(await api.modifyOrder(id, b)))}
+              onCancelOrder={(id) => runAction(async () => setState(await api.cancelOrder(id)))}
               onImportFile={async (s, f, inc) => {
                 await api.importFile(s, f, inc);
                 setInstruments(await api.listInstruments());

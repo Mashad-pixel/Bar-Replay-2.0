@@ -5,6 +5,8 @@ from unittest.mock import patch
 
 from fastapi.testclient import TestClient
 
+from app.core import config
+from app.database.repository import Repository
 from app.main import app
 from app.market_data.data_provider import MarketDataStore
 from app.market_data.live_feed import LiveMarketFeed
@@ -134,26 +136,48 @@ class TestLiveChartMode(unittest.TestCase):
         self.assertEqual(st_replay["clock"]["current_ts"], self.start_ts)
 
     def test_live_api_endpoints(self):
-        client = TestClient(app)
-        mock_quote = {
-            "symbol": "EUR/USD",
-            "price": 1.06750,
-            "bid": 1.06745,
-            "ask": 1.06755,
-            "timestamp": 1797631500,
-            "provider": "swissquote_spot_bbo",
-            "market_open": True,
-        }
-        with patch("app.market_data.live_feed.live_feed.refresh_live", return_value=mock_quote):
-            r1 = client.post("/api/replay/live/start", json={"symbol": "EUR/USD", "timeframe": "15m"})
-            self.assertEqual(r1.status_code, 200, r1.text)
-            body1 = r1.json()
-            self.assertTrue(body1["is_live"])
-            self.assertEqual(body1["mode"], "LIVE_MARKET")
-            self.assertEqual(body1["live_quote"]["symbol"], "EUR/USD")
+        prev_db = config.DB_PATH
+        try:
+            config.DB_PATH = Path(self.tmp.name) / "live_api_test.db"
+            Repository()
+            client = TestClient(app)
+            mock_quote = {
+                "symbol": "EUR/USD",
+                "price": 1.06750,
+                "bid": 1.06745,
+                "ask": 1.06755,
+                "timestamp": 1797631500,
+                "provider": "swissquote_spot_bbo",
+                "market_open": True,
+            }
+            with patch("app.market_data.live_feed.live_feed.refresh_live", return_value=mock_quote):
+                r1 = client.post("/api/replay/live/start", json={"symbol": "EUR/USD", "timeframe": "15m"})
+                self.assertEqual(r1.status_code, 200, r1.text)
+                body1 = r1.json()
+                self.assertTrue(body1["is_live"])
+                self.assertEqual(body1["mode"], "LIVE_MARKET")
+                self.assertEqual(body1["live_quote"]["symbol"], "EUR/USD")
 
-            r2 = client.post("/api/replay/live/poll?delta=true")
-            self.assertEqual(r2.status_code, 200, r2.text)
-            body2 = r2.json()
-            self.assertTrue(body2["is_live"])
-            self.assertTrue(body2["is_delta"])
+                r2 = client.post("/api/replay/live/poll?delta=true")
+                self.assertEqual(r2.status_code, 200, r2.text)
+                body2 = r2.json()
+                self.assertTrue(body2["is_live"])
+                self.assertTrue(body2["is_delta"])
+
+                # Replay step/play endpoints are cleanly blocked while Live Chart mode is active
+                r_step = client.post("/api/replay/step-forward?delta=true")
+                self.assertEqual(r_step.status_code, 400)
+
+                # Saving and restoring a session persists inline drawings and resets out of Live mode
+                sample_drw = [{"id": "DRW-1", "instrument": "EUR/USD", "tool_type": "hline", "p1": {"time": 1797631500, "price": 1.0675}}]
+                r_save = client.post("/api/sessions/save", json={"name": "EUR Live Test", "drawings": sample_drw})
+                self.assertEqual(r_save.status_code, 200, r_save.text)
+                sid = r_save.json()["session_id"]
+
+                r_rest = client.post(f"/api/sessions/{sid}/restore")
+                self.assertEqual(r_rest.status_code, 200, r_rest.text)
+                rest_body = r_rest.json()
+                self.assertFalse(rest_body["is_live"])
+                self.assertEqual(len(rest_body["restored_drawings"]), 1)
+        finally:
+            config.DB_PATH = prev_db

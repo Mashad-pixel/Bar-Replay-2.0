@@ -223,7 +223,8 @@ export const api = {
   closePosition: (posId: string, fraction = 1.0) =>
     req<{ state: ReplayStatePayload }>(`/api/positions/${posId}/close`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ fraction }) }),
 
-  saveSession: (name: string) => req('/api/sessions/save', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name }) }),
+  saveSession: (name: string, drawings?: ChartDrawing[]) =>
+    req('/api/sessions/save', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name, drawings }) }),
   listSessions: () => req<{ session_id: string; name: string; symbol: string; current_ts: number; updated_at: string }[]>('/api/sessions'),
   restoreSession: (id: string) => req<ReplayStatePayload>(`/api/sessions/${id}/restore`, { method: 'POST' }),
   deleteSession: (id: string) => req(`/api/sessions/${id}`, { method: 'DELETE' }),

@@ -47,6 +47,13 @@ export const WatchlistView: React.FC<Props> = ({
 }) => {
   const allSymbols = useMemo(() => instruments.map((i) => i.symbol), [instruments]);
   const [lists, setLists] = useState<CustomList[]>(() => loadLists(allSymbols));
+
+  React.useEffect(() => {
+    if (allSymbols.length === 0) return;
+    setLists((prev) =>
+      prev.map((l) => (l.id === 'default' && l.symbols.length === 0 ? { ...l, symbols: allSymbols } : l))
+    );
+  }, [allSymbols]);
   const [activeListId, setActiveListId] = useState<string>('default');
   const [search, setSearch] = useState('');
   const [category, setCategory] = useState<'ALL' | 'forex' | 'metals' | 'commodities'>('ALL');

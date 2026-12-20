@@ -12,7 +12,11 @@ def save_session(req: SessionSaveReq, uid: str = Depends(resolve_uid)):
     if not eng.clock:
         raise HTTPException(status_code=400, detail="No active replay session")
     blob = eng.export_session_blob()
-    blob["drawings"] = repo.list_drawings(uid, eng.clock.symbol)
+    if req.drawings is not None:
+        repo.replace_drawings_for_instrument(uid, eng.clock.symbol, req.drawings)
+        blob["drawings"] = req.drawings
+    else:
+        blob["drawings"] = repo.list_drawings(uid, eng.clock.symbol)
     repo.save_session(uid, eng.clock.session_id, req.name, eng.clock.symbol, eng.clock.current_ts, blob)
     return {"status": "saved", "session_id": eng.clock.session_id, "name": req.name}
 

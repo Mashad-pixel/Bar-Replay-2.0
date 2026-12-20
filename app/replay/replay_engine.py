@@ -210,6 +210,8 @@ class ReplayEngine:
     def play(self, delta_only: bool = False) -> dict:
         if self.clock is None:
             raise ValueError("Replay not initialized.")
+        if self.is_live:
+            raise ValueError("Exit Live Chart mode before starting Bar Replay playback.")
         if self.clock.status == ReplayStatus.COMPLETED:
             return self.get_state_payload(delta_only=delta_only)
         self.clock.status = ReplayStatus.PLAYING
@@ -218,6 +220,8 @@ class ReplayEngine:
     def pause(self, delta_only: bool = False) -> dict:
         if self.clock is None:
             raise ValueError("Replay not initialized.")
+        if self.is_live:
+            return self.get_state_payload(delta_only=delta_only)
         if self.clock.status == ReplayStatus.PLAYING:
             self.clock.status = ReplayStatus.PAUSED
         return self.get_state_payload(delta_only=delta_only)
@@ -275,6 +279,8 @@ class ReplayEngine:
     def step_forward(self, delta_only: bool = False) -> dict:
         if self.clock is None:
             raise ValueError("Replay not initialized.")
+        if self.is_live:
+            raise ValueError("Step forward is disabled in Live Chart mode.")
         if self.clock.status == ReplayStatus.COMPLETED:
             return self.get_state_payload(delta_only=delta_only)
 
@@ -349,6 +355,8 @@ class ReplayEngine:
     def step_backward(self) -> dict:
         if self.clock is None:
             raise ValueError("Replay not initialized.")
+        if self.is_live:
+            raise ValueError("Step backward is disabled in Live Chart mode.")
         if not self.history_stack:
             return self.get_state_payload()
 
@@ -359,6 +367,8 @@ class ReplayEngine:
     def restart(self) -> dict:
         if self.clock is None:
             raise ValueError("Replay not initialized.")
+        if self.is_live:
+            raise ValueError("Restart is disabled in Live Chart mode.")
         return self.start_replay(
             symbol=self.clock.symbol,
             mode="DATE_TIME",
@@ -479,12 +489,22 @@ class ReplayEngine:
         recent_bars = merged.iloc[from_idx:]
         triggered_trades = []
         for row in recent_bars.itertuples(index=False):
+            r_time = int(row.time)
+            r_open = float(row.open)
+            r_high = float(row.high)
+            r_low = float(row.low)
+            r_close = float(row.close)
+            if r_time == int(merged["time"].iloc[-1]) and quote.get("price") is not None:
+                q_px = float(quote["price"])
+                r_high = max(r_high, q_px)
+                r_low = min(r_low, q_px)
+                r_close = q_px
             bar_dict = {
-                "time": int(row.time),
-                "open": float(row.open),
-                "high": float(row.high),
-                "low": float(row.low),
-                "close": float(row.close),
+                "time": r_time,
+                "open": r_open,
+                "high": r_high,
+                "low": r_low,
+                "close": r_close,
             }
             closed = self.trading.evaluate_bar(
                 symbol=sym,
@@ -665,6 +685,8 @@ class ReplayEngine:
         }
 
     def restore_session_blob(self, blob: dict) -> dict:
+        self.is_live = False
+        self.live_meta = None
         self._restore_snapshot(blob)
         self.active_indicators = list(blob.get("active_indicators", []))
         self.sync_charts = list(blob.get("sync_charts", []))
