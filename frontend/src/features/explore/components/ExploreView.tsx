@@ -138,7 +138,7 @@ export const ExploreView: React.FC<Props> = ({
                 <div className="flex items-center justify-between text-[11px] text-[#64748b] font-mono border-t border-gray-100 pt-2.5">
                   <span className="truncate">{rangeText}</span>
                   <span className="inline-flex items-center gap-1 text-[#2962ff] font-sans font-semibold shrink-0">
-                    <PlayCircle size={13} /> Replay
+                    <PlayCircle size={13} /> Bar Replay
                   </span>
                 </div>
               </div>

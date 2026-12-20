@@ -70,16 +70,32 @@ export function renderChartCanvas(args: RenderChartParams): PillHitBox[] {
   const visEndIdx = Math.max(0, Math.min(candles.length - 1, Math.ceil(v.endIdx)));
   const visSpanSec = candles.length > 1 ? Math.abs(candles[visEndIdx].time - candles[visStartIdx].time) : 0;
 
-  for (let i = 1; i <= 5; i++) {
-    const px = Math.round(p.left + (p.w * i) / 6) + 0.5;
+  // Time-axis labels: only as many as fit without touching each other, and a shorter format on narrow charts.
+  const LABEL_GAP = 22;
+  const fullFmt = (iso: string) => (visSpanSec > 45 * 86400 ? iso.slice(0, 10) : iso.slice(2, 16).replace('T', ' '));
+  const shortFmt = (iso: string) => (visSpanSec > 45 * 86400 ? iso.slice(5, 10) : iso.slice(5, 16).replace('T', ' '));
+  const sampleIso = candles.length > 0 ? new Date(candles[Math.max(0, Math.min(candles.length - 1, visEndIdx))].time * 1000).toISOString() : '';
+  const fitTicks = (fmt: (iso: string) => string) => {
+    if (!sampleIso) return 0;
+    const w = ctx.measureText(fmt(sampleIso)).width;
+    return Math.max(0, Math.min(5, Math.floor(p.w / (w + LABEL_GAP)) - 1));
+  };
+  let fmtLabel = fullFmt;
+  let tickCount = fitTicks(fullFmt);
+  if (tickCount < 3) {
+    const shortTicks = fitTicks(shortFmt);
+    if (shortTicks > tickCount) { fmtLabel = shortFmt; tickCount = shortTicks; }
+  }
+
+  for (let i = 1; i <= tickCount; i++) {
+    const px = Math.round(p.left + (p.w * i) / (tickCount + 1)) + 0.5;
     ctx.strokeStyle = 'rgba(255,255,255,0.035)';
     ctx.beginPath(); ctx.moveTo(px, p.top); ctx.lineTo(px, p.ch - BOTTOM_AXIS_H); ctx.stroke();
     const idx = Math.round(xToIdx(px, p, v));
     if (idx >= 0 && idx < candles.length) {
       ctx.fillStyle = '#7d8590'; ctx.textAlign = 'center';
       const iso = new Date(candles[idx].time * 1000).toISOString();
-      const lbl = visSpanSec > 45 * 86400 ? iso.slice(0, 10) : iso.slice(2, 16).replace('T', ' ');
-      ctx.fillText(lbl, px, p.ch - BOTTOM_AXIS_H / 2);
+      ctx.fillText(fmtLabel(iso), px, p.ch - BOTTOM_AXIS_H / 2);
     }
   }
 

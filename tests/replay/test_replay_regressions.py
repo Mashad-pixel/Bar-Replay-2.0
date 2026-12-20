@@ -133,5 +133,52 @@ class TestReplayJumpsAndTrading(unittest.TestCase):
             self.assertEqual([c["time"] for c in merged], [c["time"] for c in full])
 
 
+class TestTenCandleBarReplay(unittest.TestCase):
+    """The exact scenario from the brief: 10 candles, tap the 5th, candles 1-5 stay and 6-10 disappear."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.store = MarketDataStore(data_dir=Path(self.tmp.name))
+        self.start_ts = 1797595200
+        self.store.import_dataframe("XAU/USD", build_1m_dataset(self.start_ts, 10), provider="unit_test")
+        self.eng = ReplayEngine(self.store, initial_capital=Decimal("100000"))
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def _full_times(self):
+        return [int(t) for t in self.store.load_bars("XAU/USD")["time"].tolist()]
+
+    def test_tapping_the_fifth_candle_keeps_first_five_and_hides_the_rest(self):
+        full = self._full_times()
+        self.assertEqual(len(full), 10)
+        tapped = full[4]  # 5th candle
+        st = self.eng.start_replay(symbol="XAU/USD", mode="SELECT_BAR", start_ts=tapped, timeframe="1m", reset_account=True)
+        shown = [c["time"] for c in st["candles"]]
+        self.assertEqual(shown, full[:5])          # candles 1-5 unchanged, nothing after the tap
+        self.assertEqual(st["clock"]["current_ts"], tapped)
+        self.assertEqual(len(self.store.load_bars("XAU/USD")), 10)  # underlying data is not deleted
+
+    def test_trading_works_from_the_tapped_candle(self):
+        full = self._full_times()
+        st = self.eng.start_replay(symbol="XAU/USD", mode="SELECT_BAR", start_ts=full[4], timeframe="1m", reset_account=True)
+        px = st["current_price"]
+        buy = self.eng.trading.place_order(
+            symbol="XAU/USD", direction="LONG", order_type="MARKET", sizing_mode="MARGIN",
+            size_value=Decimal("1000"), leverage=Decimal("10"), mark_price=Decimal(str(px)),
+            replay_ts=self.eng.clock.current_ts, timeframe="1m", mark_prices=self.eng.mark_prices,
+        )
+        self.assertEqual(buy["kind"], "POSITION")
+        self.eng.step_forward()  # candle 6 becomes visible
+        self.assertEqual(len(self.eng.get_state_payload()["candles"]), 6)
+        sell = self.eng.trading.close_position(
+            buy["position"]["position_id"], exit_mark_price=self.eng.mark_prices["XAU/USD"],
+            replay_ts=self.eng.clock.current_ts, session_id=self.eng.clock.session_id,
+            update_interval=self.eng.clock.replay_update_interval,
+        )
+        self.assertEqual(len(self.eng.trading.trades), 1)
+        self.assertGreaterEqual(sell.exit_timestamp, sell.entry_timestamp)
+
+
 if __name__ == "__main__":
     unittest.main()

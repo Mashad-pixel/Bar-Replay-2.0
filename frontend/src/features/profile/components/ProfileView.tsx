@@ -110,10 +110,10 @@ export const ProfileView: React.FC<Props> = ({
         {/* Card 3: Functional Menu Rows */}
         <div className="bg-white border border-gray-200/80 rounded-2xl shadow-sm divide-y divide-gray-100 overflow-hidden">
           {[
-            { icon: <FolderClock size={18} />, label: 'Saved Replay Sessions', onClick: onOpenSessions },
+            { icon: <FolderClock size={18} />, label: 'Saved Bar Replay Sessions', onClick: onOpenSessions },
             { icon: <Database size={18} />, label: 'Historical Data & Importer', onClick: onOpenData },
             { icon: <Settings size={18} />, label: 'Account & Simulator Settings', onClick: onOpenSettings },
-            { icon: <HelpCircle size={18} />, label: 'Keyboard Shortcuts & Replay Guide', onClick: () => setShowHelp((v) => !v) },
+            { icon: <HelpCircle size={18} />, label: 'Keyboard Shortcuts & Bar Replay Guide', onClick: () => setShowHelp((v) => !v) },
           ].map((item) => (
             <button
               key={item.label}

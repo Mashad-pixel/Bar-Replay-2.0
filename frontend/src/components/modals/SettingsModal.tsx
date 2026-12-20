@@ -125,7 +125,7 @@ export const SettingsModal: React.FC<Props> = ({ open, currentInitialCapital, on
             <div><kbd className="bg-[#0c1018] px-1.5 py-0.5 rounded border border-[#2c3548] text-white">Shift + Down</kbd> Play / Pause</div>
             <div><kbd className="bg-[#0c1018] px-1.5 py-0.5 rounded border border-[#2c3548] text-white">Shift + Right</kbd> Step Forward</div>
             <div><kbd className="bg-[#0c1018] px-1.5 py-0.5 rounded border border-[#2c3548] text-white">Shift + Left</kbd> Step Backward</div>
-            <div><kbd className="bg-[#0c1018] px-1.5 py-0.5 rounded border border-[#2c3548] text-white">Home</kbd> Restart Replay</div>
+            <div><kbd className="bg-[#0c1018] px-1.5 py-0.5 rounded border border-[#2c3548] text-white">Home</kbd> Restart Bar Replay</div>
             <div><kbd className="bg-[#0c1018] px-1.5 py-0.5 rounded border border-[#2c3548] text-white">Escape</kbd> Exit Active Tool / Modal</div>
           </div>
         </div>

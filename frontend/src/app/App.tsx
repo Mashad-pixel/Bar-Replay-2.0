@@ -641,7 +641,7 @@ export default function App() {
                 className={`px-2.5 py-1 rounded-lg font-black text-xs ${showReplayBar ? 'bg-[#2962ff] text-white' : 'bg-[#131722] text-white'}`}
                 title="Bar Replay"
               >
-                Replay
+                Bar Replay
               </button>
               <button onClick={() => setMoreMenuOpen((v) => !v)} className={`p-1.5 rounded-lg ${moreMenuOpen ? 'bg-gray-100 text-[#2962ff]' : 'hover:bg-gray-100'}`} title="Indicators & Chart Settings">
                 <MoreHorizontal size={18} />

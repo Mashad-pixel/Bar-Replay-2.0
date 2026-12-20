@@ -391,7 +391,7 @@ export const BottomWorkspaceDock: React.FC<Props> = ({
           {tab === 'notes' && (
             <div className="grid grid-cols-1 lg:grid-cols-2 gap-3">
               <div className="space-y-1.5 bg-[#0c1018] border border-[#242b3a] rounded p-2.5">
-                <div className="font-semibold text-white">Add Replay Note ({activeSymbol})</div>
+                <div className="font-semibold text-white">Add Bar Replay Note ({activeSymbol})</div>
                 <input placeholder="Strategy / Setup Name" value={noteStrategy} onChange={(e) => setNoteStrategy(e.target.value)} className="w-full bg-[#131823] border border-[#2c3548] rounded px-2 py-1 text-white" />
                 <textarea rows={2} placeholder="Market observations..." value={noteObs} onChange={(e) => setNoteObs(e.target.value)} className="w-full bg-[#131823] border border-[#2c3548] rounded px-2 py-1 text-white" />
                 <input placeholder="Key lesson / takeaway" value={noteLessons} onChange={(e) => setNoteLessons(e.target.value)} className="w-full bg-[#131823] border border-[#2c3548] rounded px-2 py-1 text-white" />
