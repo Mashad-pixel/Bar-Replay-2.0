@@ -1,7 +1,7 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Activity, BookOpen, ChevronDown, ChevronUp, Compass, Eye, EyeOff,
-  LineChart, List, MoreHorizontal, PenTool, Plus, Redo2, Undo2, User, X,
+  LineChart, List, MoreHorizontal, PenTool, Plus, Redo2, Save, Undo2, User, X,
 } from 'lucide-react';
 import { api, mergeReplayState } from '../services/api/client';
 import { CandlestickChart } from '../features/chart/components/CandlestickChart';
@@ -33,6 +33,38 @@ const DEFAULT_PARAMS: Record<string, Record<string, number>> = {
 
 type MainView = 'watchlist' | 'chart' | 'explore' | 'journal' | 'profile';
 
+const SAVED_DRAWINGS_KEY = (sym: string) => `replaydesk_saved_drawings:${sym}`;
+
+// Drawings are drafts until the user chooses Save. Only saved drawings are loaded on startup.
+function loadSavedDrawings(sym: string): ChartDrawing[] {
+  try {
+    const raw = window.localStorage.getItem(SAVED_DRAWINGS_KEY(sym));
+    return raw ? (JSON.parse(raw) as ChartDrawing[]) : [];
+  } catch {
+    return [];
+  }
+}
+
+function writeSavedDrawings(sym: string, list: ChartDrawing[]) {
+  try {
+    window.localStorage.setItem(SAVED_DRAWINGS_KEY(sym), JSON.stringify(list));
+  } catch {
+    // storage unavailable: the drawings stay as drafts for this session
+  }
+}
+
+const LAST_REPLAY_KEY = 'replaydesk_last_replay';
+interface LastReplay { symbol: string; timeframe: Timeframe; updateInterval: UpdateInterval; speed: number; ts: number }
+
+function loadLastReplay(): LastReplay | null {
+  try {
+    const raw = window.localStorage.getItem(LAST_REPLAY_KEY);
+    return raw ? (JSON.parse(raw) as LastReplay) : null;
+  } catch {
+    return null;
+  }
+}
+
 export default function App() {
   const [activeView, setActiveView] = useState<MainView>('chart');
   const [instruments, setInstruments] = useState<InstrumentSpec[]>([]);
@@ -56,7 +88,9 @@ export default function App() {
 
   const [cutMode, setCutMode] = useState(false);
   const [rangeWindow, setRangeWindow] = useState('3Y');
-  const [showReplayBar, setShowReplayBar] = useState(true);
+  const [showReplayBar, setShowReplayBar] = useState(false);
+  const [resumePrompt, setResumePrompt] = useState<LastReplay | null>(null);
+  const [savePrompt, setSavePrompt] = useState<{ onYes: () => void; onNo: () => void } | null>(null);
   const [showTfMenu, setShowTfMenu] = useState(false);
   const [orderOpen, setOrderOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
@@ -114,7 +148,7 @@ export default function App() {
         });
         setState(res);
         if (res.notice) setInfoMsg(res.notice);
-        setDrawings(await api.listDrawings(sym));
+        setDrawings(loadSavedDrawings(sym));
       } catch (e) {
         setErrorMsg(e instanceof Error ? e.message : 'Start Python backend: python run_backend.py');
       }
@@ -127,7 +161,7 @@ export default function App() {
     api.listSupportedIndicators().then((r) => setSupportedInds(r.indicators)).catch(() => {});
     api.listSessions().then(setSessions).catch(() => {});
     api.listNotes().then(setNotes).catch(() => {});
-    initReplay('XAU/USD', 'DATE_TIME');
+    initReplay('XAU/USD', 'LATEST');
   }, []);
 
   useEffect(() => {
@@ -177,6 +211,132 @@ export default function App() {
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   }, [isPlaying]);
+
+  const drawingsUnsaved = () => JSON.stringify(drawings) !== JSON.stringify(loadSavedDrawings(symbol));
+
+  // Before leaving (exit replay, switch instrument): ask Save / Don't save when there are unsaved drawings.
+  const guardDrawings = (proceed: () => void) => {
+    if (!drawingsUnsaved()) return proceed();
+    const current = symbol, snapshot = drawings;
+    setSavePrompt({
+      onYes: () => { writeSavedDrawings(current, snapshot); setSavePrompt(null); proceed(); },
+      onNo: () => { setDrawings(loadSavedDrawings(current)); setSavePrompt(null); proceed(); },
+    });
+  };
+
+  // Closing the tab or window with unsaved drawings: the browser asks to confirm leaving.
+  const drawingsRef = useRef(drawings);
+  drawingsRef.current = drawings;
+  const symbolRef = useRef(symbol);
+  symbolRef.current = symbol;
+  useEffect(() => {
+    const onBeforeUnload = (e: BeforeUnloadEvent) => {
+      if (JSON.stringify(drawingsRef.current) !== JSON.stringify(loadSavedDrawings(symbolRef.current))) {
+        e.preventDefault();
+        e.returnValue = '';
+      }
+    };
+    window.addEventListener('beforeunload', onBeforeUnload);
+    return () => window.removeEventListener('beforeunload', onBeforeUnload);
+  }, []);
+
+  const saveLastReplay = () => {
+    if (!state.clock) return;
+    try {
+      const snap: LastReplay = { symbol, timeframe, updateInterval, speed, ts: state.clock.current_ts };
+      window.localStorage.setItem(LAST_REPLAY_KEY, JSON.stringify(snap));
+    } catch {
+      // storage can be unavailable; resuming is a convenience only
+    }
+  };
+
+  // Positions and orders cannot continue on a different point in time, so they are settled at the replayed
+  // price before leaving replay (closed positions are recorded as trades).
+  const settleOpenTrading = async (): Promise<boolean> => {
+    const openPos = state.positions || [];
+    const pending = state.pending_orders || [];
+    if (openPos.length === 0 && pending.length === 0) return true;
+    const ok = window.confirm('Open positions and pending orders will be closed at the replayed price before leaving Bar Replay. Continue?');
+    if (!ok) return false;
+    let latest: ReplayStatePayload | null = null;
+    for (const o of pending) latest = await api.cancelOrder(o.order_id);
+    for (const p of openPos) latest = (await api.closePosition(p.position_id, 1.0)).state;
+    if (latest) setState(latest);
+    return true;
+  };
+
+  const leaveReplay = async (hideBar: boolean) => {
+    if (!(await settleOpenTrading())) return;
+    saveLastReplay();
+    setCutMode(false);
+    if (hideBar) setShowReplayBar(false);
+    await initReplay(symbol, 'LATEST');
+  };
+
+  const startNewReplay = () => {
+    setResumePrompt(null);
+    setShowReplayBar(true);
+    setCutMode(true);
+  };
+
+  const enterReplay = () => {
+    const saved = loadLastReplay();
+    if (saved) {
+      setResumePrompt(saved);
+      return;
+    }
+    startNewReplay();
+  };
+
+  const continueLastReplay = async (saved: LastReplay) => {
+    setResumePrompt(null);
+    const short = saved.timeframe === '1m' || saved.timeframe === '5m';
+    const win = short && ['1Y', '2Y', '3Y'].includes(rangeWindow) ? '6M' : rangeWindow;
+    setSymbol(saved.symbol);
+    setTimeframe(saved.timeframe);
+    setUpdateInterval(saved.updateInterval);
+    setSpeed(saved.speed);
+    try {
+      setErrorMsg(null);
+      const res = await api.startReplay({
+        symbol: saved.symbol, mode: 'DATE_TIME', start_ts: saved.ts, range_window: win,
+        timeframe: saved.timeframe, update_interval: saved.updateInterval, speed: saved.speed, reset_account: false,
+      });
+      setState(res);
+      setDrawings(loadSavedDrawings(saved.symbol));
+      setShowReplayBar(true);
+      setCutMode(false);
+    } catch (e) {
+      setErrorMsg(e instanceof Error ? e.message : 'Could not resume Bar Replay');
+    }
+  };
+
+  // Panning toward the start of the loaded candles fetches the next older chunk and joins it on the left.
+  const loadingOlderRef = useRef(false);
+  const loadOlderHistory = async () => {
+    const first = state.candles?.[0];
+    if (loadingOlderRef.current || !state.has_older || !first) return;
+    loadingOlderRef.current = true;
+    try {
+      const chunk = await api.replayHistory(first.time, 5000);
+      setState((prev) => {
+        if (!prev.candles.length || prev.candles[0].time !== first.time) return prev;
+        if (!chunk.candles.length) return { ...prev, has_older: false };
+        const indicators = (prev.indicators ?? []).map((ind, i) => {
+          const add = chunk.indicators[i]?.series ?? {};
+          const series = Object.fromEntries(
+            Object.keys(ind.series ?? {}).map((k) => [k, [...(add[k] ?? []), ...(ind.series[k] ?? [])]]),
+          );
+          return { ...ind, series };
+        });
+        return { ...prev, candles: [...chunk.candles, ...prev.candles], indicators, has_older: chunk.has_older, history_first_ts: chunk.candles[0].time };
+      });
+    } catch {
+      // network hiccup: the next pan retries
+    } finally {
+      loadingOlderRef.current = false;
+    }
+  };
 
   const pushIndicators = async (next: IndicatorConfig[]) => {
     setActiveIndicators(next);
@@ -294,55 +454,57 @@ export default function App() {
 
       {activeView === 'chart' && (
         <>
-          <ReplayBar
-            visible={showReplayBar}
-            isPlaying={isPlaying}
-            cutMode={cutMode}
-            canStepBack={!!state.can_step_backward}
-            speed={speed}
-            timeframe={timeframe}
-            candleCount={state.candles.length}
-            rangeWindow={rangeWindow}
-            updateInterval={updateInterval}
-            currentTs={state.clock?.current_ts}
-            minDate={minDate}
-            maxDate={maxDate}
-            onToggleCut={() => setCutMode((v) => !v)}
-            onFirstDay={() => initReplay(symbol, 'FIRST_DAY')}
-            onLatestBar={() => initReplay(symbol, 'LATEST')}
-            onRandomBar={() => initReplay(symbol, 'RANDOM_BAR')}
-            onSelectDate={(iso) => {
-              const ts = Math.floor(new Date(`${iso}T00:00:00Z`).getTime() / 1000);
-              if (!isNaN(ts)) initReplay(symbol, 'DATE_TIME', ts);
-            }}
-            onChangeWindow={(w) => {
-              setRangeWindow(w);
-              initReplay(symbol, 'DATE_TIME', state.clock?.current_ts);
-            }}
-            onChangeInterval={async (iv) => {
-              setUpdateInterval(iv);
-              applyState(await api.setUpdateInterval(iv));
-            }}
-            onStepBack={async () => setState(await api.stepBackward())}
-            onTogglePlay={async () => applyState(isPlaying ? await api.pause() : await api.play())}
-            onStepForward={async () => applyState(await api.stepForward())}
-            onRestart={async () => setState(await api.restart())}
-            onChangeSpeed={async (s) => {
-              setSpeed(s);
-              applyState(await api.setSpeed(s));
-            }}
-            onSaveSession={async () => {
-              const n = window.prompt('Save Session:', `${symbol} ${new Date().toISOString().slice(0, 10)}`);
-              if (n) {
-                await api.saveSession(n);
-                setSessions(await api.listSessions());
-              }
-            }}
-            onClose={() => setShowReplayBar(false)}
-          />
           <div className="relative flex-1 flex flex-col min-h-0 min-w-0 bg-[#0c0f14]">
             {/* Top-Left Transparent Header Overlay */}
-            <div className="absolute top-2.5 left-3 z-20 pointer-events-auto">
+            {showReplayBar && (
+              <ReplayBar
+                visible={showReplayBar}
+                isPlaying={isPlaying}
+                cutMode={cutMode}
+                canStepBack={!!state.can_step_backward}
+                speed={speed}
+                timeframe={timeframe}
+                candleCount={state.candles.length}
+                rangeWindow={rangeWindow}
+                updateInterval={updateInterval}
+                currentTs={state.clock?.current_ts}
+                minDate={minDate}
+                maxDate={maxDate}
+                onStartSelectBar={() => setCutMode(true)}
+                onFirstDay={() => initReplay(symbol, 'FIRST_DAY')}
+                onFullHistory={() => leaveReplay(false)}
+                onRandomBar={() => initReplay(symbol, 'RANDOM_BAR')}
+                onSelectDate={(iso) => {
+                  const ts = Math.floor(new Date(`${iso}T00:00:00Z`).getTime() / 1000);
+                  if (!isNaN(ts)) initReplay(symbol, 'DATE_TIME', ts);
+                }}
+                onChangeWindow={(w) => {
+                  setRangeWindow(w);
+                  initReplay(symbol, 'DATE_TIME', state.clock?.current_ts);
+                }}
+                onChangeInterval={async (iv) => {
+                  setUpdateInterval(iv);
+                  applyState(await api.setUpdateInterval(iv));
+                }}
+                onStepBack={async () => setState(await api.stepBackward())}
+                onTogglePlay={async () => applyState(isPlaying ? await api.pause() : await api.play())}
+                onStepForward={async () => applyState(await api.stepForward())}
+                onRestart={async () => setState(await api.restart())}
+                onChangeSpeed={async (s) => {
+                  setSpeed(s);
+                  applyState(await api.setSpeed(s));
+                }}
+                onSaveSession={async () => {
+                  const n = window.prompt('Save Session:', `${symbol} ${new Date().toISOString().slice(0, 10)}`);
+                  if (n) {
+                    await api.saveSession(n);
+                    setSessions(await api.listSessions());
+                  }
+                }}
+                onClose={() => guardDrawings(() => leaveReplay(true))}
+              />
+            )}
+            <div className={`absolute ${showReplayBar ? 'top-14' : 'top-2.5'} left-3 z-20 pointer-events-auto`}>
               <div className="flex items-center gap-2">
                 <span className="w-5 h-5 rounded-full bg-[#e6b839] text-[#0c0f14] font-black text-[10px] flex items-center justify-center">
                   {symbol.slice(0, 2)}
@@ -350,6 +512,11 @@ export default function App() {
                 <span className="font-semibold text-[15px] text-[#e6edf3] tracking-tight">
                   {spec?.display_name || symbol}
                 </span>
+                {showReplayBar && (
+                  <span className={`px-1.5 py-0.5 rounded text-[10px] font-bold tracking-wide ${state.clock?.status === 'COMPLETED' ? 'bg-[#089981] text-white' : 'bg-[#2962ff] text-white'}`}>
+                    {state.clock?.status === 'COMPLETED' ? 'REPLAY COMPLETED' : 'REPLAY MODE'}
+                  </span>
+                )}
               </div>
               <div className={`text-[13px] font-mono font-medium mt-0.5 ${chg >= 0 ? 'text-[#089981]' : 'text-[#f23645]'}`}>
                 {price !== null ? price.toLocaleString('en-US', { minimumFractionDigits: precision, maximumFractionDigits: precision }) : '--'}{' '}
@@ -379,6 +546,43 @@ export default function App() {
                 </div>
               )}
             </div>
+
+            {savePrompt && (
+              <div className="fixed inset-0 z-[60] flex items-center justify-center bg-black/60">
+                <div className="relative w-[320px] rounded-2xl border border-[#2c3548] bg-[#131823] text-white p-5 shadow-2xl">
+                  <button onClick={() => setSavePrompt(null)} className="absolute top-3 right-3 text-[#94a3b8] hover:text-white" aria-label="Cancel">
+                    <X size={15} />
+                  </button>
+                  <div className="font-semibold text-[15px]">Save drawings?</div>
+                  <div className="mt-1 text-[12px] text-[#94a3b8]">
+                    You have drawings on {symbol} that are not saved. Yes keeps them for next time. No discards them.
+                  </div>
+                  <div className="mt-4 flex gap-2">
+                    <button onClick={savePrompt.onYes} className="flex-1 py-2 rounded-lg bg-[#2962ff] hover:bg-[#1e53e5] font-semibold">Yes, save</button>
+                    <button onClick={savePrompt.onNo} className="flex-1 py-2 rounded-lg bg-[#1e2636] hover:bg-[#2a3449] font-semibold">No, discard</button>
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {resumePrompt && (
+              <div className="absolute inset-0 z-50 flex items-center justify-center bg-black/50">
+                <div className="w-[300px] rounded-2xl bg-white text-[#131722] p-4 shadow-2xl">
+                  <div className="font-bold text-[15px]">Continue Bar Replay?</div>
+                  <div className="text-[12px] text-[#64748b] mt-1 font-mono">
+                    {resumePrompt.symbol} · {resumePrompt.timeframe} · {new Date(resumePrompt.ts * 1000).toISOString().slice(0, 16).replace('T', ' ')} UTC
+                  </div>
+                  <div className="mt-4 flex gap-2">
+                    <button onClick={() => continueLastReplay(resumePrompt)} className="flex-1 py-2 rounded-lg bg-[#2962ff] text-white font-semibold">
+                      Continue
+                    </button>
+                    <button onClick={startNewReplay} className="flex-1 py-2 rounded-lg bg-gray-100 font-semibold">
+                      Start new
+                    </button>
+                  </div>
+                </div>
+              </div>
+            )}
 
             <FloatingDrawingPill visible={showFavPill} pos={pillPos} activeTool={activeTool} onMove={setPillPos} onSelectTool={setActiveTool} />
 
@@ -469,6 +673,8 @@ export default function App() {
               timeframeLabel={timeframe}
               accountBalance={acc?.current_balance ?? 100000}
               cutMode={cutMode}
+              hasOlder={!!state.has_older}
+              onNeedOlder={loadOlderHistory}
               activeTool={activeTool}
               drawings={drawings}
               onSelectStartBar={(ts) => {
@@ -478,16 +684,13 @@ export default function App() {
               onAddDrawing={async (d) => {
                 setDrawings((p) => [...p, d]);
                 setRedoStack([]);
-                await api.saveDrawing(d);
                 setActiveTool('cursor');
               }}
               onUpdateDrawing={async (d) => {
                 setDrawings((p) => p.map((x) => (x.id === d.id ? d : x)));
-                await api.saveDrawing(d);
               }}
               onDeleteDrawing={async (id) => {
                 setDrawings((p) => p.filter((x) => x.id !== id));
-                await api.deleteDrawing(id);
               }}
               onModifyPosition={async (posId, body) => setState(await api.modifyPosition(posId, body))}
               onClosePosition={async (posId) => setState((await api.closePosition(posId, 1.0)).state)}
@@ -595,8 +798,8 @@ export default function App() {
               <select
                 value={symbol}
                 onChange={(e) => {
-                  setSymbol(e.target.value);
-                  initReplay(e.target.value, 'DATE_TIME');
+                  const next = e.target.value;
+                  guardDrawings(() => { setSymbol(next); initReplay(next, 'DATE_TIME'); });
                 }}
                 className="font-extrabold text-[15px] bg-transparent outline-none"
               >
@@ -637,7 +840,7 @@ export default function App() {
                 <PenTool size={17} />
               </button>
               <button
-                onClick={() => setShowReplayBar((v) => !v)}
+                onClick={() => (showReplayBar ? guardDrawings(() => leaveReplay(true)) : enterReplay())}
                 className={`px-2.5 py-1 rounded-lg font-black text-xs ${showReplayBar ? 'bg-[#2962ff] text-white' : 'bg-[#131722] text-white'}`}
                 title="Bar Replay"
               >
@@ -647,12 +850,22 @@ export default function App() {
                 <MoreHorizontal size={18} />
               </button>
               <button
+                onClick={() => {
+                  writeSavedDrawings(symbol, drawings);
+                  setInfoMsg('Drawings saved for ' + symbol);
+                }}
+                disabled={!drawingsUnsaved()}
+                className="p-1.5 rounded-lg hover:bg-gray-100 disabled:opacity-30"
+                title="Save drawings"
+              >
+                <Save size={17} />
+              </button>
+              <button
                 onClick={async () => {
                   if (!drawings.length) return;
                   const last = drawings[drawings.length - 1];
                   setDrawings((p) => p.slice(0, -1));
                   setRedoStack((r) => [...r, last]);
-                  await api.deleteDrawing(last.id);
                 }}
                 disabled={!drawings.length}
                 className="p-1.5 rounded-lg hover:bg-gray-100 disabled:opacity-30"
@@ -666,7 +879,6 @@ export default function App() {
                   const it = redoStack[redoStack.length - 1];
                   setRedoStack((r) => r.slice(0, -1));
                   setDrawings((p) => [...p, it]);
-                  await api.saveDrawing(it);
                 }}
                 disabled={!redoStack.length}
                 className="p-1.5 rounded-lg hover:bg-gray-100 disabled:opacity-30"

@@ -66,7 +66,7 @@ class OpenPosition:
     opening_fee: Decimal
     spread_cost: Decimal
     slippage_cost: Decimal
-    liquidation_price: Decimal
+    liquidation_price: Optional[Decimal]
     bracket_levels: List[BracketLevel] = field(default_factory=list)
 
     def unrealized_pnl(self, mark_price: Decimal) -> Decimal:
@@ -149,7 +149,7 @@ class OpenPosition:
             "symbol": self.symbol,
             "direction": self.direction,
             "order_type": self.order_type,
-            "entry_price": float(self.entry_price),
+            "entry_price": float(round(self.entry_price, 6)),
             "mark_price": float(mp),
             "base_units": float(round(self.base_units, 6)),
             "lots": float(round(self.lots, 4)),
@@ -167,8 +167,8 @@ class OpenPosition:
             "bracket_levels": [b.to_dict() for b in self.bracket_levels],
             "trailing_stop_distance": float(self.trailing_stop_distance) if self.trailing_stop_distance is not None else None,
             "opening_fee": float(round_money(self.opening_fee)),
-            "liquidation_price": float(self.liquidation_price),
-            "liquidation_label": "SIMULATED",
+            "liquidation_price": float(self.liquidation_price) if self.liquidation_price is not None else None,
+            "liquidation_label": "SIMULATED" if self.liquidation_price is not None else "NOT_REACHABLE",
             "unrealized_pnl": float(round_money(upnl)),
         }
 
@@ -195,7 +195,7 @@ class OpenPosition:
             "opening_fee": str(self.opening_fee),
             "spread_cost": str(self.spread_cost),
             "slippage_cost": str(self.slippage_cost),
-            "liquidation_price": str(self.liquidation_price),
+            "liquidation_price": str(self.liquidation_price) if self.liquidation_price is not None else None,
             "bracket_levels": [b.snapshot() for b in self.bracket_levels],
         }
 
@@ -223,6 +223,6 @@ class OpenPosition:
             opening_fee=Decimal(s["opening_fee"]),
             spread_cost=Decimal(s["spread_cost"]),
             slippage_cost=Decimal(s["slippage_cost"]),
-            liquidation_price=Decimal(s["liquidation_price"]),
+            liquidation_price=Decimal(s["liquidation_price"]) if s.get("liquidation_price") is not None else None,
             bracket_levels=[BracketLevel.from_snapshot(b) for b in s.get("bracket_levels", [])],
         )

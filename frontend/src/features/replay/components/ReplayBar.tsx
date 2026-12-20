@@ -1,5 +1,5 @@
 import React from 'react';
-import { Play, Pause, SkipBack, SkipForward, RotateCcw, Scissors, Shuffle, Save, X, Calendar } from 'lucide-react';
+import { Pause, Play, RotateCcw, Save, Scissors, Shuffle, SkipBack, SkipForward, X } from 'lucide-react';
 import { Timeframe, UpdateInterval } from '../../../types/simulator';
 
 const SPEEDS = [0.25, 0.5, 1, 2, 3, 5, 10, 20, 50];
@@ -20,9 +20,9 @@ interface Props {
   currentTs?: number;
   minDate?: string;
   maxDate?: string;
-  onToggleCut: () => void;
+  onStartSelectBar: () => void;
   onFirstDay: () => void;
-  onLatestBar?: () => void;
+  onFullHistory: () => void;
   onRandomBar: () => void;
   onSelectDate: (isoDate: string) => void;
   onChangeWindow: (w: string) => void;
@@ -36,182 +36,97 @@ interface Props {
   onClose: () => void;
 }
 
+const iconBtn = 'h-7 w-7 flex items-center justify-center rounded-md text-[#cbd5e1] hover:bg-[#1e2636] disabled:opacity-30 transition';
+const textBtn = 'h-7 px-2 rounded-md text-[#cbd5e1] hover:bg-[#1e2636] whitespace-nowrap transition';
+const field = 'h-7 rounded-md border border-[#2c3548] bg-[#0c0f14] px-1.5 text-[11px] text-white outline-none';
+const sep = 'h-4 w-px bg-[#2c3548] mx-1 shrink-0';
+const sepDesktop = 'hidden sm:block h-4 w-px bg-[#2c3548] mx-1 shrink-0';
+
 export const ReplayBar: React.FC<Props> = ({
-  visible,
-  isPlaying,
-  cutMode,
-  canStepBack,
-  speed,
-  timeframe,
-  candleCount,
-  rangeWindow,
-  updateInterval,
-  currentTs,
-  minDate,
-  maxDate,
-  onToggleCut,
-  onFirstDay,
-  onLatestBar,
-  onRandomBar,
-  onSelectDate,
-  onChangeWindow,
-  onChangeInterval,
-  onStepBack,
-  onTogglePlay,
-  onStepForward,
-  onRestart,
-  onChangeSpeed,
-  onSaveSession,
-  onClose,
+  visible, isPlaying, cutMode, canStepBack, speed, timeframe, candleCount, rangeWindow, updateInterval, currentTs,
+  minDate, maxDate, onStartSelectBar, onFirstDay, onFullHistory, onRandomBar, onSelectDate, onChangeWindow,
+  onChangeInterval, onStepBack, onTogglePlay, onStepForward, onRestart, onChangeSpeed, onSaveSession, onClose,
 }) => {
   if (!visible) return null;
 
   const isShortTf = timeframe === '1m' || timeframe === '5m';
   const windows = isShortTf ? WINDOWS_6M : WINDOWS_3Y;
   const effWindow = isShortTf && !WINDOWS_6M.includes(rangeWindow) ? '6M' : rangeWindow;
-
-  const currentDateValue = currentTs ? new Date(currentTs * 1000).toISOString().slice(0, 10) : maxDate ?? '';
-  const clockLabel = currentTs
-    ? `${new Date(currentTs * 1000).toISOString().replace('T', ' ').slice(0, 16)} UTC`
-    : 'Ready';
+  const currentDate = currentTs ? new Date(currentTs * 1000).toISOString().slice(0, 10) : maxDate ?? '';
 
   return (
-    <div className="shrink-0 z-30 flex items-center gap-1.5 bg-[#131823] border-b border-[#252d3d] px-2.5 py-1.5 text-[11px] overflow-x-auto">
+    <div className="shrink-0 flex items-center gap-1 h-11 px-3 border-b border-[#1e2636] bg-[#0c1018] text-[11px] overflow-x-auto [scrollbar-width:none]">
       <button
-        onClick={onToggleCut}
-        className={`flex items-center gap-1 px-2 py-1 rounded-lg whitespace-nowrap transition ${
-          cutMode ? 'bg-[#f59e0b] text-black font-bold' : 'bg-[#1e2636] text-white hover:bg-[#2a3449]'
-        }`}
-        title="Click any candle on chart to start Bar Replay there"
+        type="button"
+        onClick={onStartSelectBar}
+        className={`h-7 px-2.5 rounded-md flex items-center gap-1.5 whitespace-nowrap font-semibold ${cutMode ? 'bg-[#2962ff] text-white' : 'bg-[#1e2636] text-white hover:bg-[#2a3449]'}`}
+        title="Click a candle to start Bar Replay from it"
       >
         <Scissors size={12} /> Select Bar
       </button>
+      <button type="button" onClick={onFirstDay} className={`${textBtn} hidden sm:block`} title="Start from the first available bar">First Day</button>
+      <button type="button" onClick={onFullHistory} className={textBtn} title="Show full history up to the latest bar">Full History</button>
+      <button type="button" onClick={onRandomBar} className={`${iconBtn} hidden sm:flex`} title="Random bar"><Shuffle size={13} /></button>
 
-      <button
-        onClick={onFirstDay}
-        className="px-2 py-1 rounded-lg bg-[#1e2636] hover:bg-[#2a3449] text-white whitespace-nowrap"
-        title={isShortTf ? 'Jump to start of 6-month history' : 'Jump to start of 3-year history'}
-      >
-        First Day
-      </button>
+      <div className={sepDesktop} />
 
-      {onLatestBar && (
-        <button
-          onClick={onLatestBar}
-          className="px-2 py-1 rounded-lg bg-[#1e2636] hover:bg-[#2a3449] text-white whitespace-nowrap"
-          title="Reveal full loaded history up to latest bar"
-        >
-          Full History
-        </button>
-      )}
-
-      <button
-        onClick={onRandomBar}
-        className="p-1.5 rounded-lg bg-[#1e2636] hover:bg-[#2a3449] text-white"
-        title="Random Historical Bar"
-      >
-        <Shuffle size={12} />
-      </button>
-
-      <label className="flex items-center gap-1 bg-[#0c0f14] border border-[#2c3548] rounded-lg px-1.5 py-0.5 text-white">
-        <Calendar size={11} className="text-[#94a3b8]" />
-        <input
-          type="date"
-          min={minDate}
-          max={maxDate}
-          value={currentDateValue}
-          onChange={(e) => e.target.value && onSelectDate(e.target.value)}
-          className="bg-transparent text-[11px] text-white outline-none font-mono"
-        />
-      </label>
-
-      <select
-        value={effWindow}
-        onChange={(e) => onChangeWindow(e.target.value)}
-        title={isShortTf ? '1m & 5m history window (6M max)' : 'Replay History Window (up to 3Y)'}
-        className="bg-[#0c0f14] border border-[#2c3548] rounded-lg px-1.5 py-1 text-white"
-      >
-        {windows.map((w) => (
-          <option key={w} value={w}>{w}</option>
-        ))}
+      <input
+        type="date"
+        min={minDate}
+        max={maxDate}
+        value={currentDate}
+        onChange={(e) => e.target.value && onSelectDate(e.target.value)}
+        title="Jump to a date"
+        className={`${field} hidden sm:block font-mono w-[124px]`}
+      />
+      <select value={effWindow} onChange={(e) => onChangeWindow(e.target.value)} title="History window" className={`${field} hidden sm:block`}>
+        {windows.map((w) => <option key={w} value={w}>{w}</option>)}
       </select>
 
-      <div className="h-4 w-px bg-[#2c3548] mx-0.5" />
+      <div className={sep} />
 
-      <button
-        onClick={onStepBack}
-        disabled={!canStepBack}
-        className="p-1.5 rounded-lg bg-[#1e2636] hover:bg-[#2a3449] text-white disabled:opacity-30"
-        title="Step Backward (Shift+Left)"
-      >
+      <button type="button" onClick={onStepBack} disabled={!canStepBack} className={iconBtn} title="Step backward (Shift+Left)">
         <SkipBack size={13} />
       </button>
-
       <button
+        type="button"
         onClick={onTogglePlay}
-        className="px-2.5 py-1 rounded-lg bg-[#2962ff] hover:bg-[#1e53e5] text-white font-bold flex items-center gap-1 whitespace-nowrap"
+        className="h-7 px-3 rounded-md bg-[#2962ff] hover:bg-[#1e53e5] text-white font-semibold flex items-center gap-1.5 whitespace-nowrap"
         title="Play / Pause (Shift+Down)"
       >
         {isPlaying ? <Pause size={12} /> : <Play size={12} />}
         {isPlaying ? 'Pause' : 'Play'}
       </button>
-
-      <button
-        onClick={onStepForward}
-        className="p-1.5 rounded-lg bg-[#1e2636] hover:bg-[#2a3449] text-white"
-        title="Step Forward (Shift+Right)"
-      >
+      <button type="button" onClick={onStepForward} className={iconBtn} title="Step forward (Shift+Right)">
         <SkipForward size={13} />
       </button>
-
-      <button
-        onClick={onRestart}
-        className="p-1.5 rounded-lg bg-[#1e2636] hover:bg-[#2a3449] text-white"
-        title="Restart Replay (Home)"
-      >
-        <RotateCcw size={12} />
+      <button type="button" onClick={onRestart} className={`${iconBtn} hidden sm:flex`} title="Restart replay">
+        <RotateCcw size={13} />
       </button>
+
+      <div className={sepDesktop} />
 
       <select
         value={updateInterval}
         onChange={(e) => onChangeInterval(e.target.value as UpdateInterval)}
-        title="Replay Update Interval"
-        className="bg-[#0c0f14] border border-[#2c3548] rounded-lg px-1.5 py-1 text-white"
+        title="Replay step"
+        className={`${field} hidden sm:block`}
       >
-        {INTERVALS.map((iv) => (
-          <option key={iv} value={iv}>
-            {iv === 'SAME_AS_TF' ? 'Step: TF' : `Step: ${iv}`}
-          </option>
-        ))}
+        {INTERVALS.map((iv) => <option key={iv} value={iv}>{iv === 'SAME_AS_TF' ? 'Step: TF' : `Step: ${iv}`}</option>)}
       </select>
-
-      <select
-        value={speed}
-        onChange={(e) => onChangeSpeed(Number(e.target.value))}
-        title="Playback Speed"
-        className="bg-[#0c0f14] border border-[#2c3548] rounded-lg px-1.5 py-1 text-white"
-      >
-        {SPEEDS.map((s) => (
-          <option key={s} value={s}>{s}x</option>
-        ))}
+      <select value={speed} onChange={(e) => onChangeSpeed(Number(e.target.value))} title="Playback speed" className={field}>
+        {SPEEDS.map((s) => <option key={s} value={s}>{s}x</option>)}
       </select>
-
-      <button
-        onClick={onSaveSession}
-        className="p-1.5 rounded-lg bg-[#089981] hover:bg-[#078570] text-white"
-        title="Save Replay Session"
-      >
-        <Save size={12} />
+      <button type="button" onClick={onSaveSession} className={`${iconBtn} hidden sm:flex`} title="Save session">
+        <Save size={13} />
       </button>
 
-      <span className="ml-auto font-mono text-[11px] text-[#94a3b8] whitespace-nowrap pl-2">
-        {candleCount > 0 ? `${candleCount.toLocaleString()} bars (${isShortTf ? '6M max' : '3Y'}) · ` : ''}
-        {clockLabel}
-      </span>
-
-      <button onClick={onClose} className="p-1 text-gray-400 hover:text-white" title="Hide Replay Bar">
-        <X size={13} />
-      </button>
+      <div className="ml-auto pl-3 flex items-center gap-2 shrink-0">
+        <span className="hidden sm:inline font-mono text-[#94a3b8] whitespace-nowrap">{candleCount.toLocaleString()} bars ({effWindow})</span>
+        <button type="button" onClick={onClose} className={iconBtn} title="Exit Bar Replay" aria-label="Exit Bar Replay">
+          <X size={13} />
+        </button>
+      </div>
     </div>
   );
 };

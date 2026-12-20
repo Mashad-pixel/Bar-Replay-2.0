@@ -1,9 +1,9 @@
 from datetime import datetime, timedelta, timezone
-from typing import Dict, List, Optional, Tuple
+from typing import List, Optional, Tuple
 import urllib.request
 import pandas as pd
 
-from .instruments import registry, get_instrument
+from .instruments import get_instrument
 from .data_provider import MarketDataStore
 from .data_validator import datetime_series_to_unix_seconds
 

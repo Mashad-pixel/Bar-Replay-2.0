@@ -5,7 +5,6 @@ from pathlib import Path
 
 from app.market_data.data_provider import MarketDataStore
 from app.replay.candle_aggregation import SUPPORTED_TIMEFRAMES, aggregate_candles_strict
-from app.replay.replay_clock import ReplayStatus
 from app.replay.replay_engine import ReplayEngine
 from tests.helpers import build_1m_dataset
 

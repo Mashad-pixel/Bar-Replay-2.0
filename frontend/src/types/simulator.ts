@@ -107,8 +107,40 @@ export interface OpenPosition {
   tp_projected_pnl?: number | null;
   sl_projected_pnl?: number | null;
   risk_reward_ratio?: number | null;
-  liquidation_price: number;
+  liquidation_price: number | null;
+  liquidation_label?: string;
   unrealized_pnl: number;
+}
+
+export interface OrderPreviewPayload {
+  symbol: string;
+  direction: 'LONG' | 'SHORT';
+  order_type: 'MARKET' | 'LIMIT' | 'STOP' | 'STOP_LIMIT';
+  sizing_mode: string;
+  margin_mode: 'ISOLATED' | 'CROSS';
+  mark_price: number;
+  fill_price: number;
+  margin_usd: number;
+  notional_usd: number;
+  base_units: number;
+  lots: number;
+  leverage: number;
+  opening_fee: number;
+  spread_cost: number;
+  slippage_cost: number;
+  total_required: number;
+  available_margin_before: number;
+  available_margin_after: number;
+  liquidation_price: number | null;
+  liquidation_reachable: boolean;
+  merges_existing: boolean;
+  existing_position_id: string | null;
+  resulting_entry_price: number;
+  resulting_base_units: number;
+  resulting_lots: number;
+  resulting_margin_usd: number;
+  resulting_notional_usd: number;
+  resulting_leverage: number;
 }
 
 export interface PendingOrder {
@@ -196,6 +228,8 @@ export interface ReplayStatePayload {
   current_price?: number | null;
   timeframe_warning?: string | null;
   notice?: string | null;
+  has_older?: boolean;
+  history_first_ts?: number | null;
   candle_count?: number;
   candles: Candle[];
   candles_delta?: Candle[];

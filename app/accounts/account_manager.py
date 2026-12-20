@@ -1,7 +1,7 @@
 from dataclasses import dataclass, asdict
 from decimal import Decimal, ROUND_HALF_UP
 from datetime import datetime, timezone
-from typing import Dict, List
+from typing import List
 import uuid
 
 D = lambda x: Decimal(str(x))

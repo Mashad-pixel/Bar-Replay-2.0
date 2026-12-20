@@ -12,7 +12,7 @@ for _cand in (REPO_ROOT, REPO_ROOT / "backend"):
         sys.path.insert(0, str(_cand))
 
 from app.market_data.data_validator import parse_csv_bytes, validate_and_clean_ohlcv  # noqa: E402
-from app.replay.candle_aggregation import SUPPORTED_TIMEFRAMES, aggregate_candles_strict  # noqa: E402
+from app.replay.candle_aggregation import aggregate_candles_strict  # noqa: E402
 
 TF_FOLDER_MAP = {
     "1m": "1m",

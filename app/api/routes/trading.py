@@ -25,6 +25,31 @@ def create_account(req: AccountCreateReq, uid: str = Depends(resolve_uid)):
         raise HTTPException(status_code=400, detail=str(exc))
 
 
+@router.post("/orders/preview")
+def preview_order(req: OrderCreateReq, uid: str = Depends(resolve_uid)):
+    eng = get_engine(uid)
+    if not eng.clock:
+        raise HTTPException(status_code=400, detail="Start replay before previewing orders.")
+    mark = eng.mark_prices.get(req.symbol)
+    if mark is None:
+        raise HTTPException(status_code=400, detail=f"No historical replay price available for {req.symbol}")
+    try:
+        res = eng.trading.preview_order(
+            symbol=req.symbol, direction=req.direction, order_type=req.order_type, sizing_mode=req.sizing_mode,
+            size_value=Decimal(str(req.size_value)), leverage=Decimal(str(req.leverage)), mark_price=mark,
+            margin_mode=req.margin_mode,
+            trigger_price=Decimal(str(req.trigger_price)) if req.trigger_price is not None else None,
+            limit_price=Decimal(str(req.limit_price)) if req.limit_price is not None else None,
+            stop_loss=Decimal(str(req.stop_loss)) if req.stop_loss is not None else None,
+            take_profit=Decimal(str(req.take_profit)) if req.take_profit is not None else None,
+            trailing_stop_distance=Decimal(str(req.trailing_stop_distance)) if req.trailing_stop_distance is not None else None,
+            mark_prices=eng.mark_prices,
+        )
+        return _fast_json(res)
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
 @router.post("/orders")
 def place_order(req: OrderCreateReq, uid: str = Depends(resolve_uid)):
     eng = get_engine(uid)

@@ -24,6 +24,8 @@ interface Props {
   onSelectStartBar: (ts: number) => void;
   onAddDrawing: (d: ChartDrawing) => void;
   onUpdateDrawing: (d: ChartDrawing) => void;
+  hasOlder?: boolean;
+  onNeedOlder?: () => void;
   onDeleteDrawing: (id: string) => void;
   onModifyPosition?: (posId: string, body: { stop_loss?: number; take_profit?: number; clear_stop_loss?: boolean; clear_take_profit?: boolean }) => void;
   onClosePosition?: (posId: string) => void;
@@ -35,11 +37,13 @@ const DRAW_PALETTE = ['#2962ff', '#089981', '#f23645', '#f59e0b', '#a855f7', '#d
 export const CandlestickChart: React.FC<Props> = ({
   candles, indicators, chartType, precision, positions, symbol, timeframeLabel, accountBalance,
   cutMode, activeTool, drawings, compact = false,
-  onSelectStartBar, onAddDrawing, onUpdateDrawing, onDeleteDrawing, onModifyPosition, onClosePosition, onExecuteFromTool,
+  onSelectStartBar, hasOlder = false, onNeedOlder, onAddDrawing, onUpdateDrawing, onDeleteDrawing, onModifyPosition, onClosePosition, onExecuteFromTool,
 }) => {
   const wrapRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const viewRef = useRef<ChartView>({ startIdx: 0, endIdx: 90, priceMin: 0, priceMax: 100, autoY: true, sym: '' });
+  const olderRef = useRef({ hasOlder, onNeedOlder });
+  olderRef.current = { hasOlder, onNeedOlder };
   const dragRef = useRef<any>({ mode: 'none' });
   const hitBoxesRef = useRef<PillHitBox[]>([]);
   const hoverRef = useRef({ x: 0, y: 0, inside: false, zone: 'plot' as 'plot' | 'priceAxis' | 'timeAxis', barIdx: -1 });
@@ -58,7 +62,9 @@ export const CandlestickChart: React.FC<Props> = ({
     return { cw, ch, left: PAD_LEFT, top: PAD_TOP, w: Math.max(120, cw - PAD_LEFT - RIGHT_AXIS_W), h: mainH, oscTop: PAD_TOP + mainH + 2, oscH: Math.max(0, oscHeight - 4) };
   }, [oscHeight]);
 
-  const draw = useCallback(() => {
+  const drawNow = useCallback(() => {
+    // Near the start of the loaded candles: ask for the next older chunk (App guards against repeats).
+    if (olderRef.current.hasOlder && viewRef.current.startIdx < 40) setTimeout(() => olderRef.current.onNeedOlder?.(), 0);
     const canvas = canvasRef.current;
     if (!canvas) return;
     const p = getPlot();
@@ -78,10 +84,15 @@ export const CandlestickChart: React.FC<Props> = ({
     if (v.autoY) computeAutoYRange(candles, positions, symbol, v);
     setShowSnapBtn(candles.length > 0 && v.endIdx < candles.length - 4);
     hitBoxesRef.current = renderChartCanvas({
-      ctx, p, v, candles, indicators, chartType, precision, positions, symbol,
+      cutMode, ctx, p, v, candles, indicators, chartType, precision, positions, symbol,
       accountBalance, drawings: liveDrawings, selectedId, activeTool, activeDrag: dragRef.current, hover: hoverRef.current,
     });
-  }, [candles, indicators, chartType, precision, positions, symbol, accountBalance, drawings, selectedId, activeTool, getPlot]);
+  }, [candles, indicators, chartType, precision, positions, symbol, accountBalance, drawings, selectedId, activeTool, getPlot, cutMode]);
+  const rafRef = useRef(0);
+  const draw = useCallback(() => {
+    if (rafRef.current) return;
+    rafRef.current = requestAnimationFrame(() => { rafRef.current = 0; drawNow(); });
+  }, [drawNow]);
 
   useEffect(() => {
     if (!candles.length) return;
@@ -95,6 +106,10 @@ export const CandlestickChart: React.FC<Props> = ({
       v.startIdx = Math.max(0, candles.length - show);
       v.endIdx = candles.length + Math.max(4, show * 0.08);
       v.autoY = true;
+    } else if (prevLen > 0 && candles.length > prevLen && candles[0].time < ((v as any).firstTime ?? Infinity)) {
+      // Older candles were joined on the left: shift the view so the same bars stay under the cursor.
+      const k = candles.length - prevLen;
+      v.startIdx += k; v.endIdx += k;
     } else if (prevLen > 0 && candles.length !== prevLen) {
       const delta = candles.length - prevLen;
       const span = Math.max(10, v.endIdx - v.startIdx);
@@ -109,6 +124,7 @@ export const CandlestickChart: React.FC<Props> = ({
       }
     }
     (v as any).prevLen = candles.length;
+    (v as any).firstTime = candles[0]?.time;
     draw();
   }, [candles, symbol, timeframeLabel, draw]);
 
@@ -215,6 +231,7 @@ export const CandlestickChart: React.FC<Props> = ({
       const f = Math.exp(-(x - d.sx) * 0.008), next = Math.max(8, Math.min(Math.max(candles.length * 1.4, 200), (d.eIdx - d.sIdx) * f)), mid = (d.sIdx + d.eIdx) / 2;
       v.startIdx = mid - next / 2; v.endIdx = mid + next / 2;
     } else if (d.mode === 'draw_new' && candles.length) {
+      if (x > p.left + p.w - 24) { v.startIdx += 1; v.endIdx += 1; }  // edge scroll: keep the box end visible
       d.p2 = { time: idxToTime(candles, xToIdx(x, p, v)), price: Number(yToPx(y, p, v).toFixed(precision)) };
     } else if (d.mode === 'move_drw' && candles.length) {
       const dIdx = Math.round(xToIdx(x, p, v) - d.startIdx), dPx = yToPx(y, p, v) - d.startPrice;
@@ -225,6 +242,7 @@ export const CandlestickChart: React.FC<Props> = ({
       if (d.orig.slPrice !== undefined) next.slPrice = Number((d.orig.slPrice + dPx).toFixed(precision));
       d.current = next;
     } else if (d.mode === 'resize_drw' && candles.length) {
+      if (x > p.left + p.w - 24) { v.startIdx += 1; v.endIdx += 1; }  // edge scroll while stretching a box
       const next: ChartDrawing = JSON.parse(JSON.stringify(d.current));
       const pt = { time: idxToTime(candles, xToIdx(x, p, v)), price: Number(yToPx(y, p, v).toFixed(precision)) };
       if (d.handle === 'tp') next.tpPrice = pt.price;
@@ -305,10 +323,10 @@ export const CandlestickChart: React.FC<Props> = ({
       />
 
       {selectedDrawing && (
-        <div className="absolute top-12 left-1/2 -translate-x-1/2 z-30 flex items-center gap-1.5 bg-white text-[#131722] border border-gray-200 rounded-xl px-2.5 py-1.5 text-[11px] shadow-2xl flex-wrap">
+        <div className="absolute top-12 left-1/2 -translate-x-1/2 z-30 flex items-center gap-1 bg-[#131823] border border-[#2c3548] rounded-xl px-2 py-1 text-[11px] text-[#cbd5e1] shadow-2xl whitespace-nowrap">
           {(selectedDrawing.tool_type === 'long_pos' || selectedDrawing.tool_type === 'short_pos') && (
             <>
-              <span className="font-bold">R:R 1:</span>
+              <span className="text-[#738299]">R:R</span>
               <input
                 type="number" step="0.1" min="0.1"
                 value={(() => {
@@ -325,25 +343,29 @@ export const CandlestickChart: React.FC<Props> = ({
                     onUpdateDrawing({ ...selectedDrawing, tpPrice: Number((isL ? selectedDrawing.p1.price + risk * ratio : selectedDrawing.p1.price - risk * ratio).toFixed(precision)), slPrice: sl });
                   }
                 }}
-                className="w-14 bg-gray-100 border border-gray-300 rounded px-1.5 py-0.5 font-mono font-bold"
+                className="w-12 bg-[#0c0f14] border border-[#2c3548] rounded-md px-1.5 py-0.5 font-mono text-white outline-none"
               />
               {onExecuteFromTool && selectedDrawing.slPrice && selectedDrawing.tpPrice && (
-                <button onClick={() => onExecuteFromTool(selectedDrawing.tool_type === 'long_pos' ? 'LONG' : 'SHORT', selectedDrawing.slPrice!, selectedDrawing.tpPrice!)} className="px-2 py-0.5 rounded bg-[#2962ff] text-white font-bold">
+                <button
+                  onClick={() => onExecuteFromTool(selectedDrawing.tool_type === 'long_pos' ? 'LONG' : 'SHORT', selectedDrawing.slPrice!, selectedDrawing.tpPrice!)}
+                  className="ml-1 px-2.5 py-1 rounded-md bg-[#2962ff] hover:bg-[#1e53e5] text-white font-semibold"
+                >
                   Place Order
                 </button>
               )}
+              <div className="mx-1 h-4 w-px bg-[#2c3548]" />
             </>
           )}
-          {DRAW_PALETTE.map((col) => (
-            <button key={col} onClick={() => onUpdateDrawing({ ...selectedDrawing, color: col })} style={{ background: col }} className="w-3.5 h-3.5 rounded-full border border-gray-300" />
+          {!(selectedDrawing.tool_type === 'long_pos' || selectedDrawing.tool_type === 'short_pos') && DRAW_PALETTE.map((col) => (
+            <button key={col} onClick={() => onUpdateDrawing({ ...selectedDrawing, color: col })} style={{ background: col }} className="w-3 h-3 rounded-full ring-1 ring-white/10 mx-0.5" />
           ))}
-          <button onClick={() => onUpdateDrawing({ ...selectedDrawing, locked: !selectedDrawing.locked })} className="p-1 rounded hover:bg-gray-100">
+          <button onClick={() => onUpdateDrawing({ ...selectedDrawing, locked: !selectedDrawing.locked })} className="p-1 rounded-md hover:bg-[#1e2636]" title={selectedDrawing.locked ? 'Unlock' : 'Lock'}>
             {selectedDrawing.locked ? <Lock size={12} /> : <Unlock size={12} />}
           </button>
-          <button onClick={() => onUpdateDrawing({ ...selectedDrawing, hidden: !selectedDrawing.hidden })} className="p-1 rounded hover:bg-gray-100">
+          <button onClick={() => onUpdateDrawing({ ...selectedDrawing, hidden: !selectedDrawing.hidden })} className="p-1 rounded-md hover:bg-[#1e2636]" title={selectedDrawing.hidden ? 'Show' : 'Hide'}>
             {selectedDrawing.hidden ? <EyeOff size={12} /> : <Eye size={12} />}
           </button>
-          <button onClick={() => { onDeleteDrawing(selectedDrawing.id); setSelectedId(null); }} className="p-1 rounded hover:bg-red-50 text-[#f23645]">
+          <button onClick={() => onDeleteDrawing(selectedDrawing.id)} className="p-1 rounded-md hover:bg-[#1e2636] text-[#f23645]" title="Delete drawing">
             <Trash2 size={12} />
           </button>
         </div>

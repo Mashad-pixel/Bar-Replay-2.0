@@ -1,5 +1,22 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { X } from 'lucide-react';
+import { api } from '../../../services/api/client';
+import { OrderPreviewPayload } from '../../../types/simulator';
+
+interface OrderSubmitPayload {
+  symbol: string;
+  direction: 'LONG' | 'SHORT';
+  order_type: 'MARKET' | 'LIMIT' | 'STOP' | 'STOP_LIMIT';
+  sizing_mode: 'MARGIN' | 'LOTS' | 'UNITS' | 'NOTIONAL';
+  size_value: number;
+  leverage: number;
+  margin_mode: 'ISOLATED' | 'CROSS';
+  trigger_price?: number;
+  limit_price?: number;
+  stop_loss?: number | null;
+  take_profit?: number | null;
+  trailing_stop_distance?: number | null;
+}
 
 interface Props {
   open: boolean;
@@ -9,25 +26,12 @@ interface Props {
   availableMargin: number;
   margin: string;
   leverage: string;
-  maintenanceMarginRate: number;
-  commissionRate: number;
+  maintenanceMarginRate?: number;
+  commissionRate?: number;
   onChangeMargin: (v: string) => void;
   onChangeLeverage: (v: string) => void;
   onClose: () => void;
-  onSubmit: (payload: {
-    symbol: string;
-    direction: 'LONG' | 'SHORT';
-    order_type: 'MARKET' | 'LIMIT' | 'STOP' | 'STOP_LIMIT';
-    sizing_mode: 'MARGIN' | 'LOTS' | 'UNITS' | 'NOTIONAL';
-    size_value: number;
-    leverage: number;
-    margin_mode: 'ISOLATED' | 'CROSS';
-    trigger_price?: number;
-    limit_price?: number;
-    stop_loss?: number | null;
-    take_profit?: number | null;
-    trailing_stop_distance?: number | null;
-  }) => Promise<void>;
+  onSubmit: (payload: OrderSubmitPayload) => Promise<void>;
 }
 
 const LEV_PRESETS = [25, 50, 100, 500, 1000];
@@ -40,8 +44,6 @@ export const OrderTicketDrawer: React.FC<Props> = ({
   availableMargin,
   margin,
   leverage,
-  maintenanceMarginRate,
-  commissionRate,
   onChangeMargin,
   onChangeLeverage,
   onClose,
@@ -59,16 +61,88 @@ export const OrderTicketDrawer: React.FC<Props> = ({
   const [customRatio, setCustomRatio] = useState('2.0');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-
-  if (!open) return null;
+  const [preview, setPreview] = useState<OrderPreviewPayload | null>(null);
+  const [previewError, setPreviewError] = useState<string | null>(null);
 
   const sizeNum = Math.max(0, Number(margin) || 0);
   const levNum = Math.min(1000, Math.max(1, Number(leverage) || 100));
-  const estNotional = sizingMode === 'MARGIN' ? sizeNum * levNum : sizingMode === 'NOTIONAL' ? sizeNum : sizeNum * (currentPrice || 0);
   const estPrice = orderType === 'MARKET' ? currentPrice || 0 : Number(triggerPrice) || currentPrice || 0;
-  // Same formula as the backend's isolated-margin liquidation: buffer = 1/leverage - (maintenance + fee)
-  const liqBuffer = Math.max(0.0001, 1 / levNum - (maintenanceMarginRate + commissionRate));
-  const estLiq = estPrice > 0 ? (direction === 'LONG' ? estPrice * (1 - liqBuffer) : estPrice * (1 + liqBuffer)) : 0;
+
+  // Live engine-exact preview hook (MUST stay above `if (!open) return null;` to respect Rules of Hooks)
+  useEffect(() => {
+    if (!open || currentPrice === null || sizeNum <= 0) {
+      setPreview(null);
+      setPreviewError(null);
+      return;
+    }
+    if (orderType !== 'MARKET' && !(Number(triggerPrice) > 0)) {
+      setPreview(null);
+      setPreviewError(null);
+      return;
+    }
+    if (orderType === 'STOP_LIMIT' && !(Number(limitPrice) > 0)) {
+      setPreview(null);
+      setPreviewError(null);
+      return;
+    }
+
+    const ctrl = new AbortController();
+    const timer = window.setTimeout(() => {
+      api
+        .previewOrder(
+          {
+            symbol,
+            direction,
+            order_type: orderType,
+            sizing_mode: sizingMode,
+            size_value: sizeNum,
+            leverage: levNum,
+            margin_mode: marginMode,
+            trigger_price: orderType !== 'MARKET' ? Number(triggerPrice) : undefined,
+            limit_price: orderType === 'STOP_LIMIT' ? Number(limitPrice) : undefined,
+            stop_loss: stopLoss ? Number(stopLoss) : null,
+            take_profit: takeProfit ? Number(takeProfit) : null,
+            trailing_stop_distance: trailingStop ? Number(trailingStop) : null,
+          },
+          ctrl.signal
+        )
+        .then((res) => {
+          if (!ctrl.signal.aborted) {
+            setPreview(res);
+            setPreviewError(null);
+          }
+        })
+        .catch((err) => {
+          if (!ctrl.signal.aborted) {
+            setPreview(null);
+            setPreviewError(err instanceof Error ? err.message : 'Invalid order parameters');
+          }
+        });
+    }, 90);
+
+    return () => {
+      window.clearTimeout(timer);
+      ctrl.abort();
+    };
+  }, [
+    open,
+    symbol,
+    currentPrice,
+    direction,
+    orderType,
+    sizingMode,
+    sizeNum,
+    levNum,
+    marginMode,
+    triggerPrice,
+    limitPrice,
+    stopLoss,
+    takeProfit,
+    trailingStop,
+    availableMargin,
+  ]);
+
+  if (!open) return null;
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -98,7 +172,7 @@ export const OrderTicketDrawer: React.FC<Props> = ({
   };
 
   return (
-    <aside className="absolute top-2 left-2 z-40 w-[296px] max-h-[calc(100%-16px)] bg-[#131823]/98 border border-[#2c3548] rounded-lg shadow-2xl overflow-y-auto p-3 text-xs">
+    <aside className="absolute top-14 left-2 z-40 w-[304px] max-h-[calc(100%-72px)] bg-[#131823]/98 border border-[#2c3548] rounded-lg shadow-2xl overflow-y-auto p-3 text-xs">
       <div className="flex items-center justify-between pb-2 mb-2 border-b border-[#242b3a]">
         <div>
           <div className="font-bold text-white tracking-tight">Paper Order Ticket</div>
@@ -203,9 +277,10 @@ export const OrderTicketDrawer: React.FC<Props> = ({
                 setCustomRatio(e.target.value);
                 const r = Number(e.target.value);
                 const sl = Number(stopLoss);
-                if (!isNaN(r) && r > 0 && estPrice > 0 && sl > 0) {
-                  const risk = Math.abs(estPrice - sl);
-                  setTakeProfit((direction === 'LONG' ? estPrice + risk * r : estPrice - risk * r).toFixed(precision));
+                const base = preview?.fill_price || estPrice;
+                if (!isNaN(r) && r > 0 && base > 0 && sl > 0) {
+                  const risk = Math.abs(base - sl);
+                  setTakeProfit((direction === 'LONG' ? base + risk * r : base - risk * r).toFixed(precision));
                 }
               }}
               className="w-16 bg-[#131823] border border-[#2c3548] rounded px-1.5 py-0.5 text-white font-mono"
@@ -216,7 +291,7 @@ export const OrderTicketDrawer: React.FC<Props> = ({
                 type="button"
                 onClick={() => {
                   setCustomRatio(String(r));
-                  const base = estPrice;
+                  const base = preview?.fill_price || estPrice;
                   if (base > 0) {
                     const sl = Number(stopLoss) || Number((direction === 'LONG' ? base * 0.996 : base * 1.004).toFixed(precision));
                     const risk = Math.abs(base - sl);
@@ -234,19 +309,57 @@ export const OrderTicketDrawer: React.FC<Props> = ({
 
         <input type="number" step="any" placeholder="Trailing Stop Distance (Optional)" value={trailingStop} onChange={(e) => setTrailingStop(e.target.value)} className="w-full bg-[#0c1018] border border-[#2c3548] rounded px-2 py-1 text-white font-mono" />
 
-        <div className="bg-[#0c1018] border border-[#242b3a] rounded p-2 text-[11px] space-y-0.5 font-mono">
-          <div className="flex justify-between"><span className="text-[#8b9bb4]">Est. Notional</span><span className="text-white">${estNotional.toLocaleString(undefined, { maximumFractionDigits: 2 })}</span></div>
-          <div className="flex justify-between"><span className="text-[#8b9bb4]">Est. Sim. Liq</span><span className="text-[#f59e0b]">{estLiq > 0 ? estLiq.toFixed(precision) : '--'}</span></div>
+        <div className="bg-[#0c1018] border border-[#242b3a] rounded p-2 text-[11px] space-y-1 font-mono">
+          <div className="flex justify-between">
+            <span className="text-[#8b9bb4]">Est. Fill Price</span>
+            <span className="text-white">{preview ? preview.fill_price.toFixed(precision) : '--'}</span>
+          </div>
+          <div className="flex justify-between">
+            <span className="text-[#8b9bb4]">Order Size</span>
+            <span className="text-white">{preview ? `${preview.lots} lots (${preview.base_units.toFixed(2)})` : '--'}</span>
+          </div>
+          <div className="flex justify-between">
+            <span className="text-[#8b9bb4]">Est. Notional</span>
+            <span className="text-white">{preview ? `$${preview.notional_usd.toLocaleString(undefined, { maximumFractionDigits: 2 })}` : '--'}</span>
+          </div>
+          <div className="flex justify-between">
+            <span className="text-[#8b9bb4]">Req. Margin + Fee</span>
+            <span className="text-white">
+              {preview ? `$${preview.margin_usd.toFixed(2)} + $${preview.opening_fee.toFixed(2)}` : '--'}
+            </span>
+          </div>
+          <div className="flex justify-between">
+            <span className="text-[#8b9bb4]">Avail. After Order</span>
+            <span className="text-white">
+              {preview ? `$${preview.available_margin_after.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}` : '--'}
+            </span>
+          </div>
+          <div className="flex justify-between">
+            <span className="text-[#8b9bb4]">Est. Sim. Liq</span>
+            <span className="text-[#f59e0b]">
+              {preview ? (preview.liquidation_price !== null ? preview.liquidation_price.toFixed(precision) : 'Not reachable') : '--'}
+            </span>
+          </div>
+          {preview?.merges_existing && (
+            <div className="pt-1 mt-1 border-t border-[#242b3a] text-[10px] text-[#60a5fa] font-sans">
+              Merges into open {direction} → <b>{preview.resulting_lots} lots</b> ({preview.resulting_base_units.toFixed(2)} units) @{' '}
+              <b>{preview.resulting_entry_price.toFixed(precision)}</b> (${preview.resulting_margin_usd.toFixed(2)} margin)
+            </div>
+          )}
         </div>
 
-        {error && (
+        {(error || previewError) && (
           <div className="rounded border border-[#f23645]/40 bg-[#f23645]/10 px-2 py-1.5 text-[11px] text-[#ff8a93]">
-            {error}
+            {error || previewError}
           </div>
         )}
 
-        <button type="submit" disabled={busy || currentPrice === null} className={`w-full py-2 rounded font-bold text-white ${direction === 'LONG' ? 'bg-[#089981] hover:bg-[#078570]' : 'bg-[#f23645] hover:bg-[#d92d3b]'}`}>
-          {busy ? 'Submitting...' : `Submit ${direction} ${orderType}`}
+        <button
+          type="submit"
+          disabled={busy || currentPrice === null || !!previewError}
+          className={`w-full py-2 rounded font-bold text-white disabled:opacity-40 ${direction === 'LONG' ? 'bg-[#089981] hover:bg-[#078570]' : 'bg-[#f23645] hover:bg-[#d92d3b]'}`}
+        >
+          {busy ? 'Submitting...' : preview?.merges_existing ? `Add to ${direction} (${orderType})` : `Submit ${direction} ${orderType}`}
         </button>
       </form>
     </aside>

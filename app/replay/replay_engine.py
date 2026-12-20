@@ -3,7 +3,6 @@ import uuid
 from typing import Any, Dict, List, Optional
 from decimal import Decimal
 import numpy as np
-import pandas as pd
 
 from ..market_data.instruments import get_instrument
 from ..market_data.data_provider import MarketDataStore, HISTORY_WINDOW_SECONDS
@@ -14,7 +13,7 @@ from ..trading.trading_engine import PaperTradingEngine
 
 D = lambda x: Decimal(str(x))
 
-DEFAULT_MAX_CHART_BARS = 250_000
+DEFAULT_MAX_CHART_BARS = 5_000  # candles sent per payload; older bars load on demand
 
 
 def _rewind_notice(info: dict) -> Optional[str]:
@@ -383,6 +382,24 @@ class ReplayEngine:
             })
         return out
 
+    def get_history_chunk(self, before_ts: int, limit: int = DEFAULT_MAX_CHART_BARS) -> dict:
+        """Candles (and indicator series) strictly older than before_ts, for panning into earlier history."""
+        if self.clock is None:
+            return {"candles": [], "indicators": [], "has_older": False}
+        tf = self.clock.chart_timeframe
+        end = int(before_ts) - 1
+        vis = self.data_store.get_bars_for_timeframe(self.clock.symbol, tf, end)
+        if vis.empty:
+            return {"candles": [], "indicators": [], "has_older": False}
+        candles, _ = aggregate_candles_strict(vis, tf, end, max_bars=int(limit))
+        candles = [c for c in candles if c["time"] < int(before_ts)]
+        has_older = bool(candles) and candles[0]["time"] > bucket_start_ts(int(vis["time"].iloc[0]), tf)
+        indicators = [
+            {"series": compute_indicator(candles, cfg["name"], cfg.get("params", {}), visible=True)["series"]}
+            for cfg in self.active_indicators
+        ]
+        return {"candles": candles, "indicators": indicators, "has_older": has_older}
+
     def get_state_payload(self, max_bars: int = DEFAULT_MAX_CHART_BARS, delta_only: bool = False, since_ts: Optional[int] = None) -> dict:
         if self.clock is None:
             return {"status": ReplayStatus.IDLE.value, "candles": []}
@@ -452,9 +469,13 @@ class ReplayEngine:
         for cfg in self.active_indicators:
             indicators_out.append(compute_indicator(candles, cfg["name"], cfg.get("params", {}), visible=bool(cfg.get("visible", True))))
 
+        has_older = bool(candles) and not vis.empty and candles[0]["time"] > bucket_start_ts(int(vis["time"].iloc[0]), tf)
+
         return {
             "mode": "HISTORICAL_REPLAY",
             "is_delta": False,
+            "has_older": has_older,
+            "history_first_ts": candles[0]["time"] if candles else None,
             "clock": self.clock.to_dict(),
             "current_price": current_price,
             "timeframe_warning": tf_warning,

@@ -41,10 +41,28 @@ export function yToPx(y: number, p: PlotRect, v: ChartView): number {
   return v.priceMax - ((y - p.top) / p.h) * Math.max(1e-9, v.priceMax - v.priceMin);
 }
 
+// Typical bar spacing (median of recent gaps). Used to place times beyond the loaded candles.
+function barStepSec(candles: Candle[]): number {
+  const n = candles.length;
+  if (n < 2) return 60;
+  const gaps: number[] = [];
+  for (let i = Math.max(1, n - 50); i < n; i++) {
+    const d = candles[i].time - candles[i - 1].time;
+    if (d > 0) gaps.push(d);
+  }
+  if (!gaps.length) return 60;
+  gaps.sort((a, b) => a - b);
+  return gaps[Math.floor(gaps.length / 2)];
+}
+
+// Times past the last loaded candle are extrapolated, so a drawing can extend beyond the replay cursor.
 export function timeToIdx(candles: Candle[], ts: number): number {
   if (!candles.length) return 0;
+  const n = candles.length;
+  if (ts > candles[n - 1].time) return (n - 1) + (ts - candles[n - 1].time) / barStepSec(candles);
+  if (ts < candles[0].time) return (ts - candles[0].time) / barStepSec(candles);
   let lo = 0;
-  let hi = candles.length - 1;
+  let hi = n - 1;
   while (lo < hi) {
     const mid = (lo + hi) >> 1;
     if (candles[mid].time < ts) lo = mid + 1;
@@ -55,7 +73,10 @@ export function timeToIdx(candles: Candle[], ts: number): number {
 
 export function idxToTime(candles: Candle[], idx: number): number {
   if (!candles.length) return 0;
-  return candles[Math.max(0, Math.min(candles.length - 1, Math.round(idx)))].time;
+  const n = candles.length;
+  if (idx > n - 1) return Math.round(candles[n - 1].time + (idx - (n - 1)) * barStepSec(candles));
+  if (idx < 0) return Math.round(candles[0].time + idx * barStepSec(candles));
+  return candles[Math.round(idx)].time;
 }
 
 export function computeAutoYRange(candles: Candle[], positions: OpenPosition[], symbol: string, v: ChartView): void {

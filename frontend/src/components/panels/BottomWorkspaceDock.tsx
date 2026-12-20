@@ -104,7 +104,7 @@ export const BottomWorkspaceDock: React.FC<Props> = ({
   return (
     <footer className={`${open ? 'h-[248px]' : 'h-[34px]'} shrink-0 bg-[#131823] border-t border-[#242b3a] flex flex-col text-xs transition-all`}>
       <div className="flex items-center justify-between px-2.5 h-[34px] shrink-0 border-b border-[#242b3a]">
-        <div className="flex items-center gap-0.5 overflow-x-auto">
+        <div className="flex min-w-0 flex-1 items-center gap-0.5 overflow-x-auto [scrollbar-width:none]">
           {tabs.map((t) => (
             <button
               key={t.id}
@@ -125,19 +125,37 @@ export const BottomWorkspaceDock: React.FC<Props> = ({
           )}
           <button onClick={onToggleOpen} className="flex items-center gap-1 px-2 py-0.5 rounded bg-[#1b2232] hover:bg-[#252e42] text-[#cbd5e1]">
             {open ? <ChevronDown size={13} /> : <ChevronUp size={13} />}
-            <span>{open ? 'Collapse' : 'Expand'}</span>
+            <span className="hidden sm:inline">{open ? 'Collapse' : 'Expand'}</span>
           </button>
         </div>
       </div>
 
       {open && (
         <div className="flex-1 overflow-auto p-2.5">
+          {tab === 'positions' && analytics?.account && (
+            <div className="grid grid-cols-4 gap-2 mb-2.5">
+              {[
+                { label: 'Account Balance', value: analytics.account.current_balance, tone: '' },
+                { label: 'Unrealized P&L', value: analytics.account.unrealized_pnl, tone: 'pnl' },
+                { label: 'Equity', value: analytics.account.current_equity, tone: '' },
+                { label: 'Net P&L', value: analytics.account.net_pnl, tone: 'pnl' },
+              ].map((c) => (
+                <div key={c.label} className="rounded-lg border border-[#242b3a] bg-[#0c1018] px-2.5 py-1.5">
+                  <div className="text-[10px] text-[#738299]">{c.label}</div>
+                  <div className={`font-mono text-[13px] font-semibold ${c.tone === 'pnl' ? (c.value >= 0 ? 'text-[#089981]' : 'text-[#f23645]') : 'text-white'}`}>
+                    {c.value >= 0 && c.tone === 'pnl' ? '+' : ''}${Number(c.value).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
           {tab === 'positions' && (
             <table className="w-full text-left border-collapse whitespace-nowrap">
               <thead className="text-[11px] text-[#738299] border-b border-[#242b3a]">
                 <tr>
                   <th className="py-1 px-2">Instrument</th>
                   <th className="py-1 px-2">Side</th>
+                  <th className="py-1 px-2">Size</th>
                   <th className="py-1 px-2">Entry</th>
                   <th className="py-1 px-2">Mark</th>
                   <th className="py-1 px-2">Margin / Lev</th>
@@ -152,11 +170,12 @@ export const BottomWorkspaceDock: React.FC<Props> = ({
                   <tr key={p.position_id} className="border-b border-[#1c2333] hover:bg-[#19202e]">
                     <td className="py-1.5 px-2 font-semibold text-white">{p.symbol}</td>
                     <td className={`py-1.5 px-2 font-bold ${p.direction === 'LONG' ? 'text-[#089981]' : 'text-[#f23645]'}`}>{p.direction}</td>
+                    <td className="py-1.5 px-2 font-mono text-white">{p.lots.toFixed(4)} lots ({p.base_units.toFixed(2)})</td>
                     <td className="py-1.5 px-2 font-mono">{p.entry_price}</td>
                     <td className="py-1.5 px-2 font-mono">{p.mark_price}</td>
                     <td className="py-1.5 px-2 font-mono">${p.margin_used.toFixed(2)} · {p.leverage}x ({p.margin_mode})</td>
                     <td className="py-1.5 px-2 font-mono">{p.stop_loss ?? '--'} / {p.take_profit ?? '--'}</td>
-                    <td className="py-1.5 px-2 font-mono text-[#f59e0b]">{p.liquidation_price}</td>
+                    <td className="py-1.5 px-2 font-mono text-[#f59e0b]">{p.liquidation_price !== null ? p.liquidation_price : 'Not reachable'}</td>
                     <td className={`py-1.5 px-2 font-mono font-bold ${p.unrealized_pnl >= 0 ? 'text-[#089981]' : 'text-[#f23645]'}`}>
                       {p.unrealized_pnl >= 0 ? '+' : ''}${p.unrealized_pnl.toFixed(2)}
                     </td>
@@ -171,7 +190,7 @@ export const BottomWorkspaceDock: React.FC<Props> = ({
                   </tr>
                 ))}
                 {positions.length === 0 && (
-                  <tr><td colSpan={9} className="py-8 text-center text-[#738299]">No open positions. Use BUY / SELL in the header or open the Order Ticket on the left.</td></tr>
+                  <tr><td colSpan={10} className="py-8 text-center text-[#738299]">No open positions. Use BUY / SELL in the header or open the Order Ticket on the left.</td></tr>
                 )}
               </tbody>
             </table>

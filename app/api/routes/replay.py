@@ -32,6 +32,11 @@ def get_replay_state(uid: str = Depends(resolve_uid)):
     return _fast_json(get_engine(uid).get_state_payload())
 
 
+@router.get("/history")
+def get_replay_history(before: int = Query(...), limit: int = Query(5000, ge=100, le=20000), uid: str = Depends(resolve_uid)):
+    return _fast_json(get_engine(uid).get_history_chunk(before, limit))
+
+
 @router.post("/play")
 def play_replay(delta: bool = Query(False), uid: str = Depends(resolve_uid)):
     try:

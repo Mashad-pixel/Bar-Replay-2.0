@@ -11,7 +11,7 @@ export function hitTestDrawing(
   p: PlotRect,
   v: ChartView
 ): { drawing: ChartDrawing; handle: DrawingHitHandle } | null {
-  const HIT_R = 14;
+  const HIT_R = 20;
   for (let i = drawings.length - 1; i >= 0; i--) {
     const d = drawings[i];
     if (d.hidden) continue;
@@ -26,12 +26,12 @@ export function hitTestDrawing(
       const yTp = pxToY(tpVal, p, v);
       const ySl = pxToY(slVal, p, v);
       const midX = (x1 + x2) / 2;
-      if (Math.hypot(x - midX, y - yTp) <= HIT_R || (x >= Math.min(x1, x2) && x <= Math.max(x1, x2) && Math.abs(y - yTp) <= 8))
+      if (Math.hypot(x - midX, y - yTp) <= HIT_R || (x >= Math.min(x1, x2) && x <= Math.max(x1, x2) && Math.abs(y - yTp) <= 12))
         return { drawing: d, handle: 'tp' };
-      if (Math.hypot(x - midX, y - ySl) <= HIT_R || (x >= Math.min(x1, x2) && x <= Math.max(x1, x2) && Math.abs(y - ySl) <= 8))
+      if (Math.hypot(x - midX, y - ySl) <= HIT_R || (x >= Math.min(x1, x2) && x <= Math.max(x1, x2) && Math.abs(y - ySl) <= 12))
         return { drawing: d, handle: 'sl' };
       if (Math.hypot(x - x2, y - y1) <= HIT_R) return { drawing: d, handle: 'p2' };
-      if (x >= Math.min(x1, x2) && x <= Math.max(x1, x2) && Math.abs(y - y1) <= 8) return { drawing: d, handle: 'entry' };
+      if (x >= Math.min(x1, x2) && x <= Math.max(x1, x2) && Math.abs(y - y1) <= 12) return { drawing: d, handle: 'entry' };
       const minY = Math.min(yTp, ySl, y1), maxY = Math.max(yTp, ySl, y1);
       if (x >= Math.min(x1, x2) && x <= Math.max(x1, x2) && y >= minY && y <= maxY) return { drawing: d, handle: 'body' };
       continue;
@@ -65,6 +65,32 @@ export function hitTestDrawing(
     }
   }
   return null;
+}
+
+// Small label chip: measured width (no clipping), anchored left or right at x, vertically centred on y.
+export function roundRectPath(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number, r: number) {
+  const rr = Math.max(0, Math.min(r, Math.abs(w) / 2, Math.abs(h) / 2));
+  ctx.beginPath();
+  ctx.moveTo(x + rr, y);
+  ctx.arcTo(x + w, y, x + w, y + h, rr);
+  ctx.arcTo(x + w, y + h, x, y + h, rr);
+  ctx.arcTo(x, y + h, x, y, rr);
+  ctx.arcTo(x, y, x + w, y, rr);
+  ctx.closePath();
+}
+
+// Label chip: rounded, with a thin border, measured so text never clips. Anchored left or right at x.
+function drawLabelPill(ctx: CanvasRenderingContext2D, x: number, y: number, text: string, bg: string, align: 'left' | 'right', fg = '#ffffff', border = 'rgba(255,255,255,0.14)') {
+  ctx.save();
+  ctx.font = '600 11px ui-monospace, SFMono-Regular, monospace';
+  const w = ctx.measureText(text).width + 14, h = 18;
+  const left = align === 'right' ? x - w : x;
+  roundRectPath(ctx, left, y - h / 2, w, h, 5);
+  ctx.fillStyle = bg; ctx.fill();
+  ctx.strokeStyle = border; ctx.lineWidth = 1; ctx.stroke();
+  ctx.fillStyle = fg; ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
+  ctx.fillText(text, left + 7, y + 0.5);
+  ctx.restore();
 }
 
 export function renderSingleDrawing(
@@ -116,10 +142,12 @@ export function renderSingleDrawing(
       const rewardDist = Math.abs(tpVal - d.p1.price), riskDist = Math.abs(d.p1.price - slVal);
       const rrRatio = riskDist > 0 ? rewardDist / riskDist : 0;
 
-      ctx.fillStyle = 'rgba(8,153,129,0.22)'; ctx.fillRect(rx, Math.min(y1, yTarget), rw, Math.abs(yTarget - y1));
-      ctx.strokeStyle = '#089981'; ctx.strokeRect(rx, Math.min(y1, yTarget), rw, Math.abs(yTarget - y1));
-      ctx.fillStyle = 'rgba(242,54,69,0.22)'; ctx.fillRect(rx, Math.min(y1, yStop), rw, Math.abs(yStop - y1));
-      ctx.strokeStyle = '#f23645'; ctx.strokeRect(rx, Math.min(y1, yStop), rw, Math.abs(yStop - y1));
+      roundRectPath(ctx, rx, Math.min(y1, yTarget), rw, Math.abs(yTarget - y1), 3);
+      ctx.fillStyle = 'rgba(8,153,129,0.14)'; ctx.fill();
+      ctx.strokeStyle = 'rgba(8,153,129,0.85)'; ctx.lineWidth = 1; ctx.stroke();
+      roundRectPath(ctx, rx, Math.min(y1, yStop), rw, Math.abs(yStop - y1), 3);
+      ctx.fillStyle = 'rgba(242,54,69,0.14)'; ctx.fill();
+      ctx.strokeStyle = 'rgba(242,54,69,0.85)'; ctx.lineWidth = 1; ctx.stroke();
       ctx.strokeStyle = '#e2e8f0'; ctx.lineWidth = 1.5;
       ctx.beginPath(); ctx.moveTo(rx, y1); ctx.lineTo(rx + rw, y1); ctx.stroke();
 
@@ -128,11 +156,11 @@ export function renderSingleDrawing(
       drawHandle(midX, yStop, '#f23645', '#ffffff');
       drawHandle(rx + rw, y1, '#2962ff', '#ffffff');
 
-      ctx.fillStyle = '#fff'; ctx.font = 'bold 10.5px ui-monospace, SFMono-Regular, monospace'; ctx.textAlign = 'left';
-      ctx.fillText(`TP ${tpVal.toFixed(precision)}`, rx + 6, yTarget + (yTarget < y1 ? 11 : -11));
-      ctx.fillText(`SL ${slVal.toFixed(precision)}`, rx + 6, yStop + (yStop > y1 ? -11 : 11));
-      ctx.fillStyle = '#131722'; ctx.fillRect(rx + 4, y1 - 9, 134, 18);
-      ctx.fillStyle = '#fff'; ctx.fillText(`${isL ? 'LONG' : 'SHORT'}  R:R 1:${rrRatio.toFixed(2)}`, rx + 8, y1);
+      // One label per level, placed inside the box next to its line, plus one header above the entry line.
+      const yTpLbl = yTarget + (yTarget < y1 ? 10 : -10), yslLbl = yStop + (yStop > y1 ? -10 : 10);
+      drawLabelPill(ctx, rx + rw - 6, yTpLbl, `TP ${tpVal.toFixed(precision)}`, '#089981', 'right');
+      drawLabelPill(ctx, rx + rw - 6, yslLbl, `SL ${slVal.toFixed(precision)}`, '#f23645', 'right');
+      drawLabelPill(ctx, rx + 6, y1 - 13, `${isL ? 'LONG' : 'SHORT'}  1:${rrRatio.toFixed(2)}`, '#131823', 'left', isL ? '#8ab4ff' : '#ff8a93', isL ? 'rgba(41,98,255,0.7)' : 'rgba(242,54,69,0.7)');
     } else if (d.tool_type === 'trendline' || d.tool_type === 'ray' || d.tool_type === 'arrow') {
       ctx.beginPath(); ctx.moveTo(x1, y1); ctx.lineTo(x2, y2); ctx.stroke();
       if (isSelected) { drawHandle(x1, y1); drawHandle(x2, y2); }
@@ -148,9 +176,9 @@ export function renderSingleDrawing(
       }
     } else {
       const minX = Math.min(x1, x2), minY = Math.min(y1, y2), rw = Math.abs(x2 - x1), rh = Math.abs(y2 - y1);
-      ctx.fillStyle = `${col}22`;
-      ctx.fillRect(minX, minY, rw, rh);
-      ctx.strokeRect(minX, minY, rw, rh);
+      roundRectPath(ctx, minX, minY, rw, rh, 4);
+      ctx.fillStyle = `${col}1f`; ctx.fill();
+      ctx.strokeStyle = col; ctx.lineWidth = 1.25; ctx.stroke();
       if (isSelected) {
         drawHandle(minX, minY); drawHandle(minX + rw, minY); drawHandle(minX, minY + rh); drawHandle(minX + rw, minY + rh);
       }

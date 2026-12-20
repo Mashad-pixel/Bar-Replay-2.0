@@ -3,6 +3,7 @@ import {
   ChartType,
   InstrumentSpec,
   MultiChartPanelState,
+  OrderPreviewPayload,
   ReplayStatePayload,
   SyncMode,
   Timeframe,
@@ -166,6 +167,30 @@ export const api = {
   createAccount: (initial_capital: number, name: string) =>
     req<ReplayStatePayload>('/api/account/new', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ initial_capital, name }) }),
 
+  previewOrder: (
+    payload: {
+      symbol: string;
+      direction: 'LONG' | 'SHORT';
+      order_type: 'MARKET' | 'LIMIT' | 'STOP' | 'STOP_LIMIT';
+      sizing_mode: 'MARGIN' | 'LOTS' | 'UNITS' | 'NOTIONAL';
+      size_value: number;
+      leverage: number;
+      margin_mode: 'ISOLATED' | 'CROSS';
+      trigger_price?: number;
+      limit_price?: number;
+      stop_loss?: number | null;
+      take_profit?: number | null;
+      trailing_stop_distance?: number | null;
+    },
+    signal?: AbortSignal
+  ) =>
+    req<OrderPreviewPayload>('/api/orders/preview', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+      signal,
+    }),
+
   placeOrder: (payload: {
     symbol: string;
     direction: 'LONG' | 'SHORT';
@@ -198,6 +223,10 @@ export const api = {
   restoreSession: (id: string) => req<ReplayStatePayload>(`/api/sessions/${id}/restore`, { method: 'POST' }),
   deleteSession: (id: string) => req(`/api/sessions/${id}`, { method: 'DELETE' }),
 
+  replayHistory: (before: number, limit = 5000) =>
+    req<{ candles: { time: number; open: number; high: number; low: number; close: number; volume: number }[]; indicators: { series: Record<string, { time: number; value: number | null }[]> }[]; has_older: boolean }>(
+      `/api/replay/history?before=${before}&limit=${limit}`,
+    ),
   listDrawings: (instrument: string) => req<ChartDrawing[]>(`/api/drawings?instrument=${encodeURIComponent(instrument)}`),
   saveDrawing: (d: ChartDrawing) =>
     req('/api/drawings', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id: d.id, instrument: d.instrument, tool_type: d.tool_type, data: d }) }),

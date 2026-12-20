@@ -84,6 +84,145 @@ class PaperTradingEngine:
     def available_margin(self, mark_prices: Dict[str, Decimal]) -> Decimal:
         return max(Decimal("0"), self.equity(mark_prices) - self.used_margin())
 
+    def preview_order(
+        self,
+        symbol: str,
+        direction: str,
+        order_type: str,
+        sizing_mode: str,
+        size_value: Decimal,
+        leverage: Decimal,
+        mark_price: Decimal,
+        margin_mode: str = "ISOLATED",
+        trigger_price: Optional[Decimal] = None,
+        limit_price: Optional[Decimal] = None,
+        stop_loss: Optional[Decimal] = None,
+        take_profit: Optional[Decimal] = None,
+        trailing_stop_distance: Optional[Decimal] = None,
+        mark_prices: Optional[Dict[str, Decimal]] = None,
+    ) -> dict:
+        """
+        Dry-run preview using the exact same execution cost, sizing, fee, margin,
+        same-direction position merge, and simulated liquidation formulas as `place_order`.
+        Never mutates account, positions, orders, or ledger.
+        """
+        spec = get_instrument(symbol)
+        direction = direction.strip().upper()
+        order_type = order_type.strip().upper()
+        margin_mode = margin_mode.strip().upper()
+
+        if direction not in ("LONG", "SHORT"):
+            raise ValueError("Direction must be LONG or SHORT")
+        if order_type not in ("MARKET", "LIMIT", "STOP", "STOP_LIMIT"):
+            raise ValueError("order_type must be MARKET, LIMIT, STOP, or STOP_LIMIT")
+        if margin_mode not in ("ISOLATED", "CROSS"):
+            raise ValueError("margin_mode must be ISOLATED or CROSS")
+
+        if order_type == "MARKET":
+            base_exec_px = D(mark_price)
+            fill_price, half_spread, slip = apply_execution_costs(spec, direction, base_exec_px, self.slippage_bps, is_entry=True)
+        else:
+            if trigger_price is None or D(trigger_price) <= 0:
+                raise ValueError(f"{order_type} order requires a positive trigger_price")
+            if order_type == "STOP_LIMIT" and (limit_price is None or D(limit_price) <= 0):
+                raise ValueError("STOP_LIMIT order requires a positive limit_price")
+            base_exec_px = D(limit_price) if order_type == "STOP_LIMIT" else D(trigger_price)
+            fill_price, half_spread, slip = apply_execution_costs(spec, direction, base_exec_px, self.slippage_bps, is_entry=True)
+
+        if trailing_stop_distance is not None and D(trailing_stop_distance) <= 0:
+            raise ValueError("Trailing stop distance must be positive.")
+
+        margin_usd, notional_usd, base_units, lots = resolve_position_sizing(
+            spec, fill_price, D(leverage), sizing_mode, D(size_value)
+        )
+        opening_fee = round_money(notional_usd * D(spec.commission_rate))
+        spread_cost = round_money(half_spread * base_units / (fill_price if spec.quote_currency != "USD" else Decimal("1")))
+        slip_cost = round_money(slip * base_units / (fill_price if spec.quote_currency != "USD" else Decimal("1")))
+
+        mp_map = dict(mark_prices or {})
+        mp_map[spec.symbol] = D(mark_price)
+        avail_before = self.available_margin(mp_map)
+        total_required = round_money(margin_usd + opening_fee)
+
+        existing = (
+            next(
+                (p for p in self.positions if p.symbol == spec.symbol and p.direction == direction and p.margin_mode == margin_mode),
+                None,
+            )
+            if order_type == "MARKET"
+            else None
+        )
+
+        sl_d = D(stop_loss) if stop_loss is not None else None
+        tp_d = D(take_profit) if take_profit is not None else None
+
+        if existing is not None:
+            res_units = existing.base_units + base_units
+            res_lots = existing.lots + lots
+            res_entry = (existing.entry_price * existing.base_units + fill_price * base_units) / res_units
+            res_margin = round_money(existing.margin_used + margin_usd)
+            res_notional = existing.margin_used * existing.leverage + notional_usd
+            res_lev = (res_notional / res_margin).quantize(Decimal("0.01")) if res_margin > 0 else D(leverage)
+            validate_protective_levels(direction, res_entry, sl_d, tp_d)
+            liq_price = compute_simulated_liquidation_price(
+                spec, direction, res_entry, res_lev, res_margin, margin_mode, self.account.current_balance - opening_fee
+            )
+        else:
+            ref_for_sl_tp = D(mark_price) if order_type == "MARKET" else base_exec_px
+            validate_protective_levels(direction, ref_for_sl_tp, sl_d, tp_d)
+            res_units = base_units
+            res_lots = lots
+            res_entry = fill_price
+            res_margin = margin_usd
+            res_notional = notional_usd
+            res_lev = D(leverage)
+            liq_price = compute_simulated_liquidation_price(
+                spec, direction, fill_price, D(leverage), margin_usd, margin_mode, self.account.current_balance - opening_fee
+            )
+
+        if order_type == "MARKET" and total_required > avail_before:
+            raise ValueError(
+                f"Insufficient available margin. Need ${total_required} "
+                f"(margin ${margin_usd} + fee ${opening_fee}), available ${round_money(avail_before)}."
+            )
+
+        immediate_upnl = (
+            round_money(compute_gross_pnl_usd(spec, direction, fill_price, D(mark_price), base_units))
+            if order_type == "MARKET"
+            else Decimal("0")
+        )
+        avail_after = round_money(max(Decimal("0"), avail_before - total_required + immediate_upnl))
+        return {
+            "symbol": spec.symbol,
+            "direction": direction,
+            "order_type": order_type,
+            "sizing_mode": sizing_mode.strip().upper(),
+            "margin_mode": margin_mode,
+            "mark_price": float(D(mark_price)),
+            "fill_price": float(round(fill_price, 6)),
+            "margin_usd": float(margin_usd),
+            "notional_usd": float(round_money(notional_usd)),
+            "base_units": float(round(base_units, 6)),
+            "lots": float(round(lots, 4)),
+            "leverage": float(D(leverage)),
+            "opening_fee": float(opening_fee),
+            "spread_cost": float(spread_cost),
+            "slippage_cost": float(slip_cost),
+            "total_required": float(total_required),
+            "available_margin_before": float(round_money(avail_before)),
+            "available_margin_after": float(avail_after),
+            "liquidation_price": float(liq_price) if liq_price is not None else None,
+            "liquidation_reachable": liq_price is not None,
+            "merges_existing": existing is not None,
+            "existing_position_id": existing.position_id if existing is not None else None,
+            "resulting_entry_price": float(round(res_entry, 6)),
+            "resulting_base_units": float(round(res_units, 6)),
+            "resulting_lots": float(round(res_lots, 4)),
+            "resulting_margin_usd": float(res_margin),
+            "resulting_notional_usd": float(round_money(res_notional)),
+            "resulting_leverage": float(res_lev),
+        }
+
     def place_order(
         self,
         symbol: str,
@@ -281,6 +420,56 @@ class PaperTradingEngine:
 
         spread_cost = round_money(half_spread * base_units / (fill_price if spec.quote_currency != "USD" else Decimal("1")))
         slip_cost = round_money(slip * base_units / (fill_price if spec.quote_currency != "USD" else Decimal("1")))
+
+        existing = next(
+            (p for p in self.positions if p.symbol == symbol and p.direction == direction and p.margin_mode == margin_mode),
+            None,
+        )
+        if existing is not None:
+            total_units = existing.base_units + base_units
+            total_lots = existing.lots + lots
+            avg_entry = (existing.entry_price * existing.base_units + fill_price * base_units) / total_units
+            total_margin = round_money(existing.margin_used + margin_usd)
+            total_notional = existing.margin_used * existing.leverage + notional_usd
+            eff_leverage = (total_notional / total_margin).quantize(Decimal("0.01")) if total_margin > 0 else leverage
+
+            # Validate any newly supplied protective levels against the merged average entry BEFORE mutating ledger
+            if stop_loss is not None or take_profit is not None:
+                validate_protective_levels(direction, avg_entry, stop_loss, take_profit)
+
+            self.account.record_ledger(replay_ts, "OPENING_FEE", -opening_fee, existing.position_id, f"Add to {direction} {symbol}")
+
+            existing.entry_price = avg_entry
+            existing.base_units = total_units
+            existing.lots = total_lots
+            existing.margin_used = total_margin
+            existing.leverage = eff_leverage
+            existing.opening_fee = round_money(existing.opening_fee + opening_fee)
+            existing.spread_cost = round_money(existing.spread_cost + spread_cost)
+            existing.slippage_cost = round_money(existing.slippage_cost + slip_cost)
+
+            if stop_loss is not None:
+                existing.stop_loss = stop_loss
+                if existing.initial_stop_loss is None:
+                    existing.initial_stop_loss = stop_loss
+            elif existing.stop_loss is not None:
+                if (direction == "LONG" and existing.stop_loss >= avg_entry) or (direction == "SHORT" and existing.stop_loss <= avg_entry):
+                    existing.stop_loss = None
+
+            if take_profit is not None:
+                existing.take_profit = take_profit
+            elif existing.take_profit is not None:
+                if (direction == "LONG" and existing.take_profit <= avg_entry) or (direction == "SHORT" and existing.take_profit >= avg_entry):
+                    existing.take_profit = None
+
+            if trailing_stop_distance is not None:
+                existing.trailing_stop_distance = trailing_stop_distance
+
+            existing.best_price_seen = max(existing.best_price_seen, fill_price) if direction == "LONG" else min(existing.best_price_seen, fill_price)
+            existing.liquidation_price = compute_simulated_liquidation_price(
+                spec, direction, existing.entry_price, existing.leverage, existing.margin_used, margin_mode, self.account.current_balance
+            )
+            return existing
 
         pos_id = f"POS-{uuid.uuid4().hex[:8].upper()}"
         self.account.record_ledger(replay_ts, "OPENING_FEE", -opening_fee, pos_id, f"Open {direction} {symbol}")
@@ -517,7 +706,7 @@ class PaperTradingEngine:
             if pos.symbol != symbol:
                 continue
 
-            if pos.margin_mode == "ISOLATED":
+            if pos.margin_mode == "ISOLATED" and pos.liquidation_price is not None:
                 if (pos.direction == "LONG" and low_d <= pos.liquidation_price) or (
                     pos.direction == "SHORT" and high_d >= pos.liquidation_price
                 ):

@@ -14,6 +14,7 @@ export interface PillHitBox {
 }
 
 export interface RenderChartParams {
+  cutMode?: boolean;
   ctx: CanvasRenderingContext2D;
   p: PlotRect;
   v: ChartView;
@@ -32,7 +33,7 @@ export interface RenderChartParams {
 }
 
 export function renderChartCanvas(args: RenderChartParams): PillHitBox[] {
-  const { ctx, p, v, candles, indicators, chartType, precision, positions, symbol, accountBalance, drawings, selectedId, activeTool, activeDrag, hover } = args;
+  const { ctx, p, v, candles, indicators, chartType, precision, positions, symbol, drawings, selectedId, activeTool, activeDrag, hover, cutMode = false } = args;
   const hitBoxes: PillHitBox[] = [];
 
   ctx.fillStyle = '#0c0f14';
@@ -210,8 +211,10 @@ export function renderChartCanvas(args: RenderChartParams): PillHitBox[] {
     // Interactive Position & TP/SL pills
     const pillH = 21;
     const drawSeg = (x: number, y: number, w: number, bg: string, border: string, txt: string, color = '#fff') => {
-      ctx.fillStyle = bg; ctx.fillRect(x, y - pillH / 2, w, pillH);
-      ctx.strokeStyle = border; ctx.lineWidth = 1; ctx.strokeRect(x, y - pillH / 2, w, pillH);
+      const r = 5, top = y - pillH / 2;
+      ctx.beginPath(); ctx.moveTo(x + r, top); ctx.arcTo(x + w, top, x + w, top + pillH, r); ctx.arcTo(x + w, top + pillH, x, top + pillH, r); ctx.arcTo(x, top + pillH, x, top, r); ctx.arcTo(x, top, x + w, top, r); ctx.closePath();
+      ctx.fillStyle = bg; ctx.fill();
+      ctx.strokeStyle = border; ctx.lineWidth = 1; ctx.stroke();
       ctx.fillStyle = color; ctx.textAlign = 'center'; ctx.fillText(txt, x + w / 2, y);
     };
 
@@ -234,23 +237,22 @@ export function renderChartCanvas(args: RenderChartParams): PillHitBox[] {
 
       const liveTp = activeDrag.mode === 'drag_tp' && activeDrag.positionId === pos.position_id ? activeDrag.price : pos.take_profit;
       const liveSl = activeDrag.mode === 'drag_sl' && activeDrag.positionId === pos.position_id ? activeDrag.price : pos.stop_loss;
-      const rr = liveTp && liveSl && Math.abs(pos.entry_price - liveSl) > 0 ? (Math.abs(liveTp - pos.entry_price) / Math.abs(pos.entry_price - liveSl)).toFixed(2) : null;
 
       if (liveTp) {
-        const yT = pxToY(liveTp, p, v), usd = calcProjectedUsd(pos, symbol, liveTp), pct = accountBalance > 0 ? (usd / accountBalance) * 100 : 0;
+        const yT = pxToY(liveTp, p, v), usd = calcProjectedUsd(pos, symbol, liveTp);
         ctx.save(); ctx.strokeStyle = '#089981'; ctx.setLineDash([5, 4]); ctx.beginPath(); ctx.moveTo(p.left, yT); ctx.lineTo(p.left + p.w, yT); ctx.stroke(); ctx.restore();
-        const lbl = `TP ${usd >= 0 ? '+' : ''}$${usd.toFixed(2)} (${pct >= 0 ? '+' : ''}${pct.toFixed(2)}%)${rr ? ` R:R ${rr}` : ''}`;
-        const tw = Math.max(160, lbl.length * 6.5 + 14), tx = Math.max(p.left + 8, p.left + p.w - tw - 34);
+        const lbl = `TP ${usd >= 0 ? '+' : ''}$${usd.toFixed(2)}`;
+        const tw = Math.max(112, lbl.length * 6.5 + 14), tx = Math.max(p.left + 8, p.left + p.w - tw - 34);
         drawSeg(tx, yT, tw, '#089981', '#089981', lbl, '#fff');
         hitBoxes.push({ x: tx, y: yT - pillH / 2, w: tw, h: pillH, kind: 'drag_tp', positionId: pos.position_id });
         drawSeg(tx + tw, yT, 22, '#131722', '#089981', 'X', '#089981');
         hitBoxes.push({ x: tx + tw, y: yT - pillH / 2, w: 22, h: pillH, kind: 'clear_tp', positionId: pos.position_id });
       }
       if (liveSl) {
-        const yS = pxToY(liveSl, p, v), usd = calcProjectedUsd(pos, symbol, liveSl), pct = accountBalance > 0 ? (usd / accountBalance) * 100 : 0;
+        const yS = pxToY(liveSl, p, v), usd = calcProjectedUsd(pos, symbol, liveSl);
         ctx.save(); ctx.strokeStyle = '#f23645'; ctx.setLineDash([5, 4]); ctx.beginPath(); ctx.moveTo(p.left, yS); ctx.lineTo(p.left + p.w, yS); ctx.stroke(); ctx.restore();
-        const lbl = `SL ${usd >= 0 ? '+' : ''}$${usd.toFixed(2)} (${pct >= 0 ? '+' : ''}${pct.toFixed(2)}%)`;
-        const sw = Math.max(150, lbl.length * 6.5 + 14), sx = Math.max(p.left + 8, p.left + p.w - sw - 34);
+        const lbl = `SL ${usd >= 0 ? '+' : ''}$${usd.toFixed(2)}`;
+        const sw = Math.max(112, lbl.length * 6.5 + 14), sx = Math.max(p.left + 8, p.left + p.w - sw - 34);
         drawSeg(sx, yS, sw, '#f23645', '#f23645', lbl, '#fff');
         hitBoxes.push({ x: sx, y: yS - pillH / 2, w: sw, h: pillH, kind: 'drag_sl', positionId: pos.position_id });
         drawSeg(sx + sw, yS, 22, '#131722', '#f23645', 'X', '#f23645');
@@ -378,8 +380,31 @@ export function renderChartCanvas(args: RenderChartParams): PillHitBox[] {
     }
   }
 
+  // Bar Replay cut preview: blue cut line snapped to the candle under the cursor, scissors marker,
+  // dimmed future candles, and a blue timestamp on the time axis. Clicking here starts the replay.
+  if (cutMode && hover.inside && hover.zone === 'plot' && candles.length > 0) {
+    const cIdx = Math.max(0, Math.min(candles.length - 1, Math.round(xToIdx(hover.x, p, v))));
+    const cx = Math.round(idxToX(cIdx, p, v)) + 0.5;
+    const plotRight = p.left + p.w;
+    ctx.save();
+    ctx.fillStyle = 'rgba(12,15,20,0.55)';
+    ctx.fillRect(cx, p.top, Math.max(0, plotRight - cx), p.h);
+    ctx.strokeStyle = '#2962ff'; ctx.lineWidth = 1.5; ctx.setLineDash([]);
+    ctx.beginPath(); ctx.moveTo(cx, p.top); ctx.lineTo(cx, p.ch - BOTTOM_AXIS_H); ctx.stroke();
+    const sy = p.top + 12;
+    ctx.beginPath(); ctx.arc(cx, sy, 9, 0, Math.PI * 2); ctx.fillStyle = '#2962ff'; ctx.fill();
+    ctx.strokeStyle = '#ffffff'; ctx.lineWidth = 1.4;
+    ctx.beginPath(); ctx.moveTo(cx - 4, sy - 4); ctx.lineTo(cx + 4, sy + 4); ctx.moveTo(cx + 4, sy - 4); ctx.lineTo(cx - 4, sy + 4); ctx.stroke();
+    ctx.restore();
+
+    const tStr = new Date(candles[cIdx].time * 1000).toISOString().slice(0, 16).replace('T', ' ');
+    const tw = 114, bx = Math.max(p.left, Math.min(p.left + p.w - tw, cx - tw / 2));
+    ctx.fillStyle = '#2962ff'; ctx.fillRect(bx, p.ch - BOTTOM_AXIS_H + 2, tw, BOTTOM_AXIS_H - 4);
+    ctx.fillStyle = '#fff'; ctx.textAlign = 'center'; ctx.fillText(tStr, bx + tw / 2, p.ch - BOTTOM_AXIS_H / 2);
+  }
+
   // Exact pixel-accurate crosshair + center mark dot + right price & bottom timestamp badges
-  if (hover.inside && hover.zone === 'plot' && candles.length > 0) {
+  if (!cutMode && hover.inside && hover.zone === 'plot' && candles.length > 0) {
     const cx = Math.round(hover.x) + 0.5;
     const cy = Math.round(hover.y) + 0.5;
     const clampedIdx = Math.max(0, Math.min(candles.length - 1, hover.barIdx));
