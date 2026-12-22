@@ -144,9 +144,17 @@ class PaperTradingEngine:
         avail_before = self.available_margin(mp_map)
         total_required = round_money(margin_usd + opening_fee)
 
+        lev_d = D(leverage)
         existing = (
             next(
-                (p for p in self.positions if p.symbol == spec.symbol and p.direction == direction and p.margin_mode == margin_mode),
+                (
+                    p
+                    for p in self.positions
+                    if p.symbol == spec.symbol
+                    and p.direction == direction
+                    and p.margin_mode == margin_mode
+                    and p.leverage == lev_d
+                ),
                 None,
             )
             if order_type == "MARKET"
@@ -422,7 +430,14 @@ class PaperTradingEngine:
         slip_cost = round_money(slip * base_units / (fill_price if spec.quote_currency != "USD" else Decimal("1")))
 
         existing = next(
-            (p for p in self.positions if p.symbol == symbol and p.direction == direction and p.margin_mode == margin_mode),
+            (
+                p
+                for p in self.positions
+                if p.symbol == symbol
+                and p.direction == direction
+                and p.margin_mode == margin_mode
+                and p.leverage == D(leverage)
+            ),
             None,
         )
         if existing is not None:

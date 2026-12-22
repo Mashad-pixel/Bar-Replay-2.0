@@ -115,7 +115,15 @@ class TestTradingEngine(unittest.TestCase):
         self.assertAlmostEqual(pos["liquidation_price"], pdata["liquidation_price"], places=2)
         self.assertAlmostEqual(placed["state"]["analytics"]["account"]["available_margin"], pdata["available_margin_after"], places=2)
 
-        # 2. Second same-direction preview reports merges_existing=True and exact combined lots
+        # 2. Second same-direction, same-leverage, same-margin-mode preview reports merges_existing=True and exact combined lots
         prev2 = client.post("/api/orders/preview", json=payload_lots).json()
         self.assertTrue(prev2["merges_existing"])
         self.assertAlmostEqual(prev2["resulting_lots"], 0.2, places=4)
+
+        # 3. Different leverage (e.g. 50x vs 100x) does NOT merge into the 100x position
+        prev_diff_lev = client.post("/api/orders/preview", json={**payload_lots, "leverage": 50}).json()
+        self.assertFalse(prev_diff_lev["merges_existing"])
+
+        # 4. Leverage 0 or negative is strictly rejected (never silently substituted with 100x)
+        bad_lev = client.post("/api/orders/preview", json={**payload_lots, "leverage": 0})
+        self.assertGreaterEqual(bad_lev.status_code, 400)

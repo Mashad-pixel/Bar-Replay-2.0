@@ -285,31 +285,39 @@ export function renderChartCanvas(args: RenderChartParams): PillHitBox[] {
 
     const i0 = Math.max(0, Math.floor(v.startIdx) - 1);
     const i1 = Math.min(candles.length - 1, Math.ceil(v.endIdx) + 1);
-    let oMin = Infinity;
-    let oMax = -Infinity;
-    visibleOsc.forEach((ind) => {
+
+    // Per-indicator vertical range normalization when multiple oscillators with different units
+    // (e.g. RSI 0-100, ADX 0-60, ATR 0.0008 or 12.5) are active together so none flattens the others.
+    const perIndBounds = visibleOsc.map((ind) => {
+      let imin = Infinity;
+      let imax = -Infinity;
+      let latestVal: number | null = null;
       Object.values(ind.series).forEach((pts) => {
         for (let i = i0; i <= i1; i++) {
           const val = pts[i]?.value;
           if (val !== null && val !== undefined && isFinite(val)) {
-            if (val < oMin) oMin = val;
-            if (val > oMax) oMax = val;
+            if (val < imin) imin = val;
+            if (val > imax) imax = val;
+            latestVal = Number(val);
           }
         }
       });
+      if (!isFinite(imin) || !isFinite(imax)) {
+        imin = 0;
+        imax = 100;
+      } else if (imax === imin) {
+        imin -= 1;
+        imax += 1;
+      } else {
+        const pad = (imax - imin) * 0.12;
+        imin -= pad;
+        imax += pad;
+      }
+      return { imin, imax, latestVal: latestVal as number | null };
     });
-    if (!isFinite(oMin) || !isFinite(oMax)) {
-      oMin = 0;
-      oMax = 100;
-    } else if (oMax === oMin) {
-      oMin -= 1;
-      oMax += 1;
-    } else {
-      const pad = (oMax - oMin) * 0.1;
-      oMin -= pad;
-      oMax += pad;
-    }
-    const oscY = (val: number) => p.oscTop + ((oMax - val) / Math.max(1e-9, oMax - oMin)) * p.oscH;
+
+    const primaryMin = perIndBounds[0].imin;
+    const primaryMax = perIndBounds[0].imax;
 
     ctx.beginPath();
     ctx.rect(p.left, p.oscTop, p.w, p.oscH);
@@ -320,7 +328,13 @@ export function renderChartCanvas(args: RenderChartParams): PillHitBox[] {
     const span = Math.max(1, v.endIdx - v.startIdx);
     const bw = Math.max(1, Math.min(18, (p.w / span) * 0.65 * oscStride));
     let oscColorIdx = 0;
-    visibleOsc.forEach((ind) => {
+    const legendParts: { text: string; color: string }[] = [];
+
+    visibleOsc.forEach((ind, indIdx) => {
+      const { imin, imax, latestVal } = perIndBounds[indIdx];
+      const oscY = (val: number) => p.oscTop + ((imax - val) / Math.max(1e-9, imax - imin)) * p.oscH;
+      let firstColor = OVERLAY_COLORS[oscColorIdx % OVERLAY_COLORS.length];
+
       Object.entries(ind.series).forEach(([sKey, pts]) => {
         if (sKey === 'histogram') {
           const yZero = oscY(0);
@@ -333,7 +347,9 @@ export function renderChartCanvas(args: RenderChartParams): PillHitBox[] {
             ctx.fillRect(cx - bw / 2, Math.min(yZero, yVal), bw, Math.max(1, Math.abs(yVal - yZero)));
           }
         } else {
-          ctx.strokeStyle = OVERLAY_COLORS[oscColorIdx++ % OVERLAY_COLORS.length];
+          const col = OVERLAY_COLORS[oscColorIdx++ % OVERLAY_COLORS.length];
+          if (!legendParts.some((l) => l.text.startsWith(ind.name))) firstColor = col;
+          ctx.strokeStyle = col;
           ctx.lineWidth = 1.35;
           ctx.beginPath();
           let started = false;
@@ -355,19 +371,27 @@ export function renderChartCanvas(args: RenderChartParams): PillHitBox[] {
           ctx.stroke();
         }
       });
+
+      const pLabel = ind.params?.period ? `(${ind.params.period})` : '';
+      const vLabel = latestVal !== null ? ` ${Math.abs(latestVal) < 1 ? latestVal.toFixed(4) : latestVal.toFixed(2)}` : '';
+      legendParts.push({ text: `${ind.name}${pLabel}${vLabel}`, color: firstColor });
     });
 
-    ctx.fillStyle = '#94a3b8';
     ctx.font = '10px ui-monospace, SFMono-Regular, monospace';
     ctx.textAlign = 'left';
-    ctx.fillText(visibleOsc.map((o) => o.name).join(' · '), p.left + 8, p.oscTop + 11);
+    let lx = p.left + 8;
+    legendParts.forEach((lp) => {
+      ctx.fillStyle = lp.color;
+      ctx.fillText(lp.text, lx, p.oscTop + 11);
+      lx += ctx.measureText(lp.text).width + 12;
+    });
     ctx.restore();
 
     ctx.fillStyle = '#7d8590';
     ctx.font = '10px ui-monospace, SFMono-Regular, monospace';
     ctx.textAlign = 'left';
-    ctx.fillText(oMax.toFixed(1), p.left + p.w + 7, p.oscTop + 10);
-    ctx.fillText(oMin.toFixed(1), p.left + p.w + 7, p.oscTop + p.oscH - 8);
+    ctx.fillText(Math.abs(primaryMax) < 1 ? primaryMax.toFixed(4) : primaryMax.toFixed(1), p.left + p.w + 7, p.oscTop + 10);
+    ctx.fillText(Math.abs(primaryMin) < 1 ? primaryMin.toFixed(4) : primaryMin.toFixed(1), p.left + p.w + 7, p.oscTop + p.oscH - 8);
   }
 
   if (lastBar) {

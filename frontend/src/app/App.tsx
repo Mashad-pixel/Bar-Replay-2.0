@@ -200,6 +200,16 @@ export default function App() {
           setUpdateInterval(clk.replay_update_interval);
           setSpeed(clk.playback_speed);
           setState(saved);
+          if (saved.indicators && saved.indicators.length > 0) {
+            setActiveIndicators(
+              saved.indicators.map((ind, idx) => ({
+                id: `IND-RESTORED-${idx}-${ind.name}`,
+                name: ind.name,
+                params: ind.params || { ...(DEFAULT_PARAMS[ind.name] || {}) },
+                visible: ind.visible !== false,
+              }))
+            );
+          }
           setDrawings(loadSavedDrawings(clk.symbol));
           if (saved.is_live) {
             setLiveMode(true);
@@ -436,14 +446,23 @@ export default function App() {
   const placeQuick = async (direction: 'LONG' | 'SHORT', sl?: number, tp?: number) => {
     try {
       setErrorMsg(null);
-      const fallback = sizingMode === 'LOTS' ? 0.1 : 10;
+      const parsedSize = sizeValue.trim() === '' ? NaN : Number(sizeValue);
+      if (!Number.isFinite(parsedSize) || parsedSize <= 0) {
+        setErrorMsg(`Enter a valid ${sizingMode === 'LOTS' ? 'lot' : 'unit'} size greater than 0.`);
+        return;
+      }
+      const parsedLev = leverage.trim() === '' ? NaN : Number(leverage);
+      if (!Number.isFinite(parsedLev) || parsedLev < 1 || parsedLev > 1000) {
+        setErrorMsg('Leverage must be between 1x and 1000x (cannot be 0 or empty).');
+        return;
+      }
       const res = await api.placeOrder({
         symbol,
         direction,
         order_type: 'MARKET',
         sizing_mode: sizingMode,
-        size_value: Math.max(0.01, Number(sizeValue) || fallback),
-        leverage: Math.min(1000, Math.max(1, Number(leverage) || 100)),
+        size_value: parsedSize,
+        leverage: parsedLev,
         margin_mode: 'ISOLATED',
         stop_loss: sl ?? null,
         take_profit: tp ?? null,
@@ -659,7 +678,7 @@ export default function App() {
                     <div className="flex flex-wrap gap-1">
                       {activeIndicators.map((ind) => (
                         <span key={ind.id} className="px-1 py-0.5 rounded bg-white/10 text-[9.5px]">
-                          {ind.name}
+                          {ind.name}{ind.params?.period ? `(${ind.params.period})` : ''}
                         </span>
                       ))}
                     </div>
@@ -730,13 +749,73 @@ export default function App() {
                   </div>
                 </div>
 
+                <div>
+                  <div className="text-[10px] font-semibold text-[#94a3b8] mb-1">Non-Overlapping Strategy Set</div>
+                  <div className="grid grid-cols-2 gap-1">
+                    <button
+                      onClick={() =>
+                        pushIndicators([
+                          { id: `IND-${Date.now()}-EMA50`, name: 'EMA', params: { period: 50 }, visible: true },
+                          { id: `IND-${Date.now() + 1}-EMA200`, name: 'EMA', params: { period: 200 }, visible: true },
+                          { id: `IND-${Date.now() + 2}-ADX14`, name: 'ADX', params: { period: 14 }, visible: true },
+                          { id: `IND-${Date.now() + 3}-RSI14`, name: 'RSI', params: { period: 14 }, visible: true },
+                          { id: `IND-${Date.now() + 4}-ATR14`, name: 'ATR', params: { period: 14 }, visible: true },
+                        ])
+                      }
+                      className="py-1 px-1.5 rounded bg-[#1a2130] hover:bg-[#2962ff] text-[#e2e8f0] hover:text-white text-[9.5px] font-semibold text-left transition"
+                      title="Trend: EMA(50)+EMA(200) · Strength: ADX(14) · Timing: RSI(14) · Risk: ATR(14)"
+                    >
+                      Core 4 (EMA 50/200, ADX, RSI, ATR)
+                    </button>
+                    <button
+                      onClick={() =>
+                        pushIndicators([
+                          { id: `IND-${Date.now()}-EMA50`, name: 'EMA', params: { period: 50 }, visible: true },
+                          { id: `IND-${Date.now() + 1}-EMA200`, name: 'EMA', params: { period: 200 }, visible: true },
+                          { id: `IND-${Date.now() + 2}-VWAP`, name: 'VWAP', params: {}, visible: true },
+                          { id: `IND-${Date.now() + 3}-ADX14`, name: 'ADX', params: { period: 14 }, visible: true },
+                          { id: `IND-${Date.now() + 4}-RSI14`, name: 'RSI', params: { period: 14 }, visible: true },
+                          { id: `IND-${Date.now() + 5}-ATR14`, name: 'ATR', params: { period: 14 }, visible: true },
+                        ])
+                      }
+                      className="py-1 px-1.5 rounded bg-[#1a2130] hover:bg-[#2962ff] text-[#e2e8f0] hover:text-white text-[9.5px] font-semibold text-left transition"
+                      title="Core 4 non-overlapping indicators + volume-weighted VWAP"
+                    >
+                      Core 4 + VWAP (Volume)
+                    </button>
+                  </div>
+                </div>
+
                 {activeIndicators.length > 0 && (
                   <div className="space-y-1">
-                    <div className="text-[10px] font-semibold text-[#94a3b8]">Active Indicators</div>
+                    <div className="flex items-center justify-between text-[10px] font-semibold text-[#94a3b8]">
+                      <span>Active Indicators</span>
+                      <button onClick={() => pushIndicators([])} className="text-[9.5px] text-[#f23645] hover:underline">
+                        Clear all
+                      </button>
+                    </div>
                     {activeIndicators.map((cfg) => (
-                      <div key={cfg.id} className="flex items-center justify-between bg-[#1a2130] px-2 py-1 rounded">
-                        <span className="font-semibold">{cfg.name}</span>
-                        <div className="flex items-center gap-1">
+                      <div key={cfg.id} className="flex items-center justify-between gap-1 bg-[#1a2130] px-2 py-1 rounded">
+                        <div className="flex items-center gap-1 min-w-0">
+                          <span className="font-semibold truncate">{cfg.name}</span>
+                          {cfg.params?.period !== undefined && (
+                            <input
+                              type="number"
+                              min="2"
+                              max="500"
+                              value={cfg.params.period}
+                              onChange={(e) => {
+                                const pVal = Math.max(2, Math.min(500, Number(e.target.value) || cfg.params.period));
+                                pushIndicators(
+                                  activeIndicators.map((a) => (a.id === cfg.id ? { ...a, params: { ...a.params, period: pVal } } : a))
+                                );
+                              }}
+                              className="w-11 bg-[#0c1018] border border-[#283144] rounded px-1 py-0.5 text-[9.5px] font-mono text-white outline-none"
+                              title="Indicator Period"
+                            />
+                          )}
+                        </div>
+                        <div className="flex items-center gap-1 shrink-0">
                           <button onClick={() => pushIndicators(activeIndicators.map((a) => (a.id === cfg.id ? { ...a, visible: !a.visible } : a)))} className="p-0.5 text-[#94a3b8] hover:text-white">
                             {cfg.visible ? <Eye size={11} /> : <EyeOff size={11} />}
                           </button>
