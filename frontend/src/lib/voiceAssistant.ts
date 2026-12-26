@@ -891,7 +891,66 @@ async function evaluateSingleStep(
     };
   }
 
-  // Live / Today's trading news ("open news", "latest news", "gold news", "today's news")
+function parseNewsOrdinalIndex(q: string): { index: number; isLast: boolean; label: string } | null {
+  if (/\b(last|oldest|final)\s+(?:news|headline|story|article|item|one)\b/i.test(q)) {
+    return { index: -1, isLast: true, label: 'last' };
+  }
+
+  const wordMap: Record<string, number> = {
+    first: 1,
+    one: 1,
+    second: 2,
+    two: 2,
+    third: 3,
+    three: 3,
+    fourth: 4,
+    forth: 4,
+    four: 4,
+    fifth: 5,
+    five: 5,
+    sixth: 6,
+    six: 6,
+    seventh: 7,
+    seven: 7,
+    eighth: 8,
+    eight: 8,
+    ninth: 9,
+    nine: 9,
+    tenth: 10,
+    ten: 10,
+    eleventh: 11,
+    twelfth: 12,
+    thirteenth: 13,
+    fourteenth: 14,
+    fifteenth: 15,
+  };
+
+  // Matches: "4th news", "fourth headline", "second one", "3rd story"
+  const ordMatch = q.match(
+    /\b(first|second|third|fourth|forth|fifth|sixth|seventh|eighth|ninth|tenth|eleventh|twelfth|thirteenth|fourteenth|fifteenth|\d+(?:st|nd|rd|th))\b/i
+  );
+  if (ordMatch) {
+    const token = ordMatch[1].toLowerCase();
+    const num = wordMap[token] ?? parseInt(token, 10);
+    if (Number.isFinite(num) && num >= 1) {
+      return { index: num - 1, isLast: false, label: ordMatch[1].toLowerCase() };
+    }
+  }
+
+  // Matches: "news number 4", "headline #4", "read news 4", "item 4"
+  const numMatch = q.match(/\b(?:news|headline|story|article|item|number|no\.?)\s*#?\s*(\d+|one|two|three|four|five|six|seven|eight|nine|ten)\b/i);
+  if (numMatch) {
+    const token = numMatch[1].toLowerCase();
+    const num = wordMap[token] ?? parseInt(token, 10);
+    if (Number.isFinite(num) && num >= 1) {
+      return { index: num - 1, isLast: false, label: `#${num}` };
+    }
+  }
+
+  return null;
+}
+
+  // Live / Today's trading news ("open news", "latest news", "gold news", "read me the fourth news")
   if (/\b(news|headlines?|updates?\s+on\s+(?:the\s+)?market|what'?s\s+happening\s+in\s+(?:the\s+)?market)\b/i.test(q)) {
     const matchedSym = matchInstrument(q);
     const items = ctx.liveNews ?? [];
@@ -902,8 +961,9 @@ async function evaluateSingleStep(
       ? basePool.filter((n) => (n.symbol || '').toUpperCase() === matchedSym.symbol)
       : basePool;
     const pick = scoped.length > 0 ? scoped : basePool;
+    const ord = parseNewsOrdinalIndex(q);
 
-    if (hasNavVerb && !matchedSym && !/\b(latest|today|what|tell|read)\b/i.test(q)) {
+    if (hasNavVerb && !ord && !matchedSym && !/\b(latest|today|what|tell|read)\b/i.test(q)) {
       return {
         action: 'navigate',
         path: '/news',
@@ -921,6 +981,29 @@ async function evaluateSingleStep(
         reply: 'Opening Market News. Headlines are still loading from the feeds.',
       };
     }
+
+    // Specific ordinal headline requested (e.g. "read me the fourth news")
+    if (ord) {
+      const targetIdx = ord.isLast ? pick.length - 1 : ord.index;
+      if (targetIdx < 0 || targetIdx >= pick.length) {
+        return {
+          action: 'navigate',
+          path: '/news',
+          command: { type: 'navigate_view', view: 'news' },
+          reply: `There are currently only ${pick.length} ${pick.length === 1 ? 'headline' : 'headlines'} loaded, so I can't read the ${ord.label} one yet.`,
+        };
+      }
+      const item = pick[targetIdx];
+      const src = item.source ? ` from ${item.source}` : '';
+      const summaryText = item.summary ? ` ${item.summary.replace(/\s+/g, ' ').trim()}` : '';
+      return {
+        action: 'navigate',
+        path: '/news',
+        command: { type: 'navigate_view', view: 'news' },
+        reply: `Headline number ${targetIdx + 1}${src}: ${item.title}.${summaryText}`,
+      };
+    }
+
     const top = pick.slice(0, 3).map((n) => n.title).join('. ');
     const lead =
       matchedSym && scoped.length > 0

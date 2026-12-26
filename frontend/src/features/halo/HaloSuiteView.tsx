@@ -452,29 +452,31 @@ export const HaloSuiteView: React.FC<Props> = ({
             TradingView 2.0
           </button>
           <nav className="flex items-center gap-1 sm:gap-1.5" aria-label="TradingView 2.0 navigation">
-            {(
-              [
-                ['search', 'Search'],
-                ['settings', 'Settings'],
-                ['auth', 'Sign up'],
-              ] as const
-            ).map(([id, label]) => (
-              <button
-                key={id}
-                type="button"
-                onClick={() => {
-                  if (id === 'auth') setAuthMode('signup');
-                  setSubView(id);
-                }}
-                className={`px-3 py-1.5 rounded-full text-[13px] font-medium transition ${
-                  focusHidden && subView === 'search' ? 'opacity-0 pointer-events-none' : ''
-                } ${
-                  subView === id ? 'bg-white/15 text-white' : 'text-zinc-300 hover:text-white'
-                }`}
-              >
-                {label}
-              </button>
-            ))}
+            <button
+              type="button"
+              onClick={() => setSubView('search')}
+              className={`px-3 py-1.5 rounded-full text-[13px] font-medium transition ${
+                focusHidden && subView === 'search' ? 'opacity-0 pointer-events-none' : ''
+              } ${
+                subView === 'search' ? 'bg-white/15 text-white' : 'text-zinc-300 hover:text-white'
+              }`}
+            >
+              Search
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setAuthMode('signup');
+                setSubView('auth');
+              }}
+              className={`px-3 py-1.5 rounded-full text-[13px] font-medium transition ${
+                focusHidden && subView === 'search' ? 'opacity-0 pointer-events-none' : ''
+              } ${
+                subView === 'auth' ? 'bg-white/15 text-white' : 'text-zinc-300 hover:text-white'
+              }`}
+            >
+              Sign up
+            </button>
             {onOpenChart && (
               <button
                 type="button"

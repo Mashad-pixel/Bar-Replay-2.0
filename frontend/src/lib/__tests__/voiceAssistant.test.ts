@@ -532,4 +532,27 @@ describe('TradingView 2.0 Voice Assistant', () => {
     const search = await evaluateWebsiteVoiceQuery('Open search bar', makeContext());
     expect(search.command).toEqual({ type: 'navigate_halo_subview', subView: 'search' });
   });
+
+  it('reads the exact ordinal news headline requested (e.g. fourth news)', async () => {
+    const liveNews = [
+      { id: '1', title: 'First headline about stocks', source: 'Reuters', summary: 'Summary 1', url: '', published_at: '', symbol: 'NAS100', category: 'Indices', is_today: true },
+      { id: '2', title: 'Second headline about oil', source: 'Bloomberg', summary: 'Summary 2', url: '', published_at: '', symbol: 'USOIL', category: 'Commodities', is_today: true },
+      { id: '3', title: 'Third headline about euro', source: 'FXStreet', summary: 'Summary 3', url: '', published_at: '', symbol: 'EUR/USD', category: 'Forex', is_today: true },
+      { id: '4', title: 'Fourth headline about gold breakout', source: 'Kitco', summary: 'Gold surged higher.', url: '', published_at: '', symbol: 'XAU/USD', category: 'Metals', is_today: true },
+    ];
+    const ctx = makeContext({ liveNews });
+
+    const fourth = await evaluateWebsiteVoiceQuery('read me the fourth news', ctx);
+    expect(fourth.command).toEqual({ type: 'navigate_view', view: 'news' });
+    expect(fourth.reply).toContain('Headline number 4');
+    expect(fourth.reply).toContain('Fourth headline about gold breakout');
+    expect(fourth.reply).not.toContain('First headline');
+
+    const second = await evaluateWebsiteVoiceQuery('read the 2nd headline', ctx);
+    expect(second.reply).toContain('Headline number 2');
+    expect(second.reply).toContain('Second headline about oil');
+
+    const missing = await evaluateWebsiteVoiceQuery('read me the tenth news', ctx);
+    expect(missing.reply).toContain('only 4 headlines loaded');
+  });
 });

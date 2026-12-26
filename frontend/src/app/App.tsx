@@ -738,8 +738,12 @@ export default function App() {
         setActiveView(cmd.view);
         break;
       case 'navigate_halo_subview':
-        setActiveView('halo');
-        setHaloSubViewReq({ view: cmd.subView, authMode: cmd.authMode, nonce: Date.now() });
+        if (cmd.subView === 'settings') {
+          setActiveView('profile');
+        } else {
+          setActiveView('halo');
+          setHaloSubViewReq({ view: cmd.subView, authMode: cmd.authMode, nonce: Date.now() });
+        }
         break;
       case 'open_dock':
         openDockSection(cmd.tab);
@@ -1808,26 +1812,28 @@ export default function App() {
           </div>
         )}
 
-        {/* Slim 9-Tab Bottom Navigation: Search | Watchlist | Chart | Explore | News | Journal | Calendar | Backtest | Profile */}
-        <nav className="h-[26px] grid grid-cols-9 bg-[#0b0e14] border-t border-[#19202e] text-[10px] font-medium">
+        {/* Slim 9-Tab Obsidian Bottom Navigation */}
+        <nav className="h-[34px] grid grid-cols-9 bg-[#070708] border-t border-[#1f1f23] px-1 text-[10.5px] font-medium">
           {(
             [
-              ['halo', 'Search', <Sparkles size={12} />],
-              ['watchlist', 'Watchlist', <List size={12} />],
-              ['chart', 'Chart', <LineChart size={12} />],
-              ['explore', 'Explore', <Compass size={12} />],
-              ['news', 'News', <Newspaper size={12} />],
-              ['journal', 'Journal', <BookOpen size={12} />],
-              ['calendar', 'Calendar', <CalendarDays size={12} />],
-              ['backtest', 'Backtest', <FlaskConical size={12} />],
-              ['profile', 'Profile', <User size={12} />],
+              ['halo', 'Search', <Sparkles size={13} />],
+              ['watchlist', 'Watchlist', <List size={13} />],
+              ['chart', 'Chart', <LineChart size={13} />],
+              ['explore', 'Explore', <Compass size={13} />],
+              ['news', 'News', <Newspaper size={13} />],
+              ['journal', 'Journal', <BookOpen size={13} />],
+              ['calendar', 'Calendar', <CalendarDays size={13} />],
+              ['backtest', 'Backtest', <FlaskConical size={13} />],
+              ['profile', 'Profile', <User size={13} />],
             ] as const
           ).map(([id, label, icon]) => (
             <button
               key={id}
               onClick={() => setActiveView(id)}
-              className={`flex items-center justify-center gap-1 transition ${
-                activeView === id ? 'text-[#5b8cff] font-semibold' : 'text-[#7c879b] hover:text-[#d1d4dc]'
+              className={`my-1 mx-0.5 rounded-full flex items-center justify-center gap-1 transition ${
+                activeView === id
+                  ? 'bg-white/15 text-white font-semibold'
+                  : 'text-zinc-400 hover:text-zinc-100 hover:bg-white/5'
               }`}
             >
               {icon}
