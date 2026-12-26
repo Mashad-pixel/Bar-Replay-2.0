@@ -12,4 +12,30 @@ export default defineConfig({
       },
     },
   },
+  build: {
+    rollupOptions: {
+      output: {
+        manualChunks(id) {
+          if (id.includes('node_modules')) {
+            if (id.includes('lucide-react')) return 'vendor-icons';
+            if (id.includes('react')) return 'vendor-react';
+            return 'vendor';
+          }
+          if (id.includes('/src/features/halo/')) return 'feature-halo';
+          if (
+            id.includes('/src/components/voice/') ||
+            id.includes('/src/hooks/useVoiceOrb') ||
+            id.includes('/src/lib/voiceAssistant') ||
+            id.includes('/src/lib/orb-voices') ||
+            id.includes('/src/components/ui/')
+          ) {
+            return 'feature-orb';
+          }
+          if (id.includes('/src/features/workspace/')) return 'feature-workspace';
+          if (id.includes('/src/features/backtest/')) return 'feature-backtest';
+          return undefined;
+        },
+      },
+    },
+  },
 });

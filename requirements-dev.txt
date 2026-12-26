@@ -1,5 +1,6 @@
 -r requirements.txt
 uvicorn[standard]>=0.34.0
+yfinance>=0.2.52
 dukascopy-python>=7.0.0
 pytest>=8.3.4
 httpx>=0.28.1
