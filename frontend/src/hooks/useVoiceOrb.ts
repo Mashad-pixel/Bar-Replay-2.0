@@ -633,8 +633,17 @@ export function useVoiceOrb(options: {
     let wakeMatchedInTurn = false;
     let wakeRemainderInTurn = "";
     let wakeHandled = false;
+    let wakeInterimTimer = 0;
+
+    const clearInterimTimer = () => {
+      if (wakeInterimTimer) {
+        window.clearTimeout(wakeInterimTimer);
+        wakeInterimTimer = 0;
+      }
+    };
 
     const handleFinalWake = (remainder: string) => {
+      clearInterimTimer();
       if (wakeHandled || !mountedRef.current) return;
       wakeHandled = true;
       stopActiveRecognition();
@@ -688,11 +697,19 @@ export function useVoiceOrb(options: {
         const latestSegment = ev.results[total - 1];
         if (latestSegment?.isFinal) {
           handleFinalWake(parsed.remainder);
+        } else {
+          // Chrome can stall on interim results with room noise; fire wake after a brief settle pause
+          clearInterimTimer();
+          const capturedRemainder = parsed.remainder;
+          wakeInterimTimer = window.setTimeout(() => {
+            handleFinalWake(capturedRemainder);
+          }, 950);
         }
       }
     };
 
     rec.onerror = (ev: SpeechRecognitionErrorEventLike) => {
+      clearInterimTimer();
       setWakeStandbyActive(false);
       recognitionRef.current = null;
       modeRef.current = "idle";
@@ -712,10 +729,14 @@ export function useVoiceOrb(options: {
                 const retryOnGesture = () => {
                   gestureRetryAttachedRef.current = false;
                   window.removeEventListener("pointerdown", retryOnGesture);
+                  window.removeEventListener("click", retryOnGesture);
+                  window.removeEventListener("touchstart", retryOnGesture);
                   window.removeEventListener("keydown", retryOnGesture);
-                  scheduleWakeStandby(120);
+                  scheduleWakeStandby(100);
                 };
                 window.addEventListener("pointerdown", retryOnGesture, { once: true });
+                window.addEventListener("click", retryOnGesture, { once: true });
+                window.addEventListener("touchstart", retryOnGesture, { once: true });
                 window.addEventListener("keydown", retryOnGesture, { once: true });
               }
             })
@@ -730,18 +751,22 @@ export function useVoiceOrb(options: {
       if (ev?.error === "aborted") return;
       if (ev?.error === "network") {
         networkFailRef.current += 1;
-        if (networkFailRef.current >= 3 || (typeof navigator !== "undefined" && navigator.onLine === false)) {
-          // Stop hammering a speech service that can't be reached; resume when the browser is back online
+        if (typeof navigator !== "undefined" && navigator.onLine === false) {
           setSpeechUnavailable(true);
           setMicError(describeSpeechNetworkProblem());
           return;
         }
+        // In background standby, back off gently and keep trying so "Orb" recovers automatically
+        wakeBackoffMsRef.current = Math.min(8000, wakeBackoffMsRef.current * 1.8);
+        scheduleWakeStandby(wakeBackoffMsRef.current);
+        return;
       }
       wakeBackoffMsRef.current = Math.min(2000, wakeBackoffMsRef.current * 1.6);
       scheduleWakeStandby(wakeBackoffMsRef.current);
     };
 
     rec.onend = () => {
+      clearInterimTimer();
       setWakeStandbyActive(false);
       if (recognitionRef.current === rec) {
         recognitionRef.current = null;

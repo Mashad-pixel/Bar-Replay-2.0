@@ -32,10 +32,16 @@ export type VoiceWebsiteCommand =
   | { type: 'switch_timeframe'; timeframe: Timeframe }
   | { type: 'switch_chart_type'; chartType: ChartType }
   | { type: 'switch_layout'; layout: LayoutId }
+  | { type: 'toggle_drawings'; show?: boolean }
+  | { type: 'save_drawings' }
+  | { type: 'undo_drawing' }
+  | { type: 'redo_drawing' }
+  | { type: 'toggle_ohlc'; show?: boolean }
   | { type: 'enter_replay' }
   | { type: 'leave_replay' }
   | { type: 'play_replay' }
   | { type: 'pause_replay' }
+  | { type: 'restart_replay' }
   | { type: 'step_forward' }
   | { type: 'step_backward' }
   | { type: 'set_speed'; speed: number }
@@ -141,7 +147,7 @@ export function parseWakeWord(rawText: string): WakeWordParseResult {
 }
 
 const WEBSITE_ONLY_REFUSAL =
-  "I only answer questions and perform actions inside ReplayDesk on this website. You can ask me if any trades have been taken, check your stats, ask your account balance or chart price, or say 'open my journal', 'open backtest', or 'switch to EUR/USD'.";
+  "I only answer questions and perform actions inside ReplayDesk on this website. You can ask me about any page or live market here—like 'open watchlist', 'open explore', 'open journal', 'check my stats', 'open backtest', 'open calendar', 'open profile', 'is there any trades which have been taken?', 'where did I lose?', or 'what is the price of Gold?'.";
 
 const EXTERNAL_SITE_PATTERNS =
   /\b(youtube|google|gmail|facebook|instagram|tiktok|netflix|amazon|spotify|whatsapp|twitter|reddit|wikipedia|chatgpt|weather|forecast|temperature|recipe|cooking|movie|football|cricket|basketball|president|prime minister|election|joke|poem|horoscope)\b/i;
@@ -580,22 +586,29 @@ async function evaluateSingleStep(
     };
   }
 
-  // 9. Navigation to Main Views & Dock Panels
-  if (/\b(watchlist|markets?\s+list)\b/i.test(q) && (hasNavVerb || /^(?:with\s+)?watchlist$/i.test(q))) {
+  // 9. Navigation to Main Views & Dock Panels (handles ASR spacing like "watch list", "back test", etc.)
+  if (
+    /\b(watch\s*list|markets?\s+list|all\s+markets?)\b/i.test(q)
+  ) {
+    const tickers = ctx.liveTickers ? Object.values(ctx.liveTickers) : [];
+    const gainers = tickers.filter((t) => t.change_pct >= 0).length;
+    const losers = tickers.length - gainers;
+    const breadth =
+      tickers.length > 0 ? ` Right now ${gainers} are up and ${losers} are down.` : '';
     return {
       action: 'navigate',
       path: '/watchlist',
       command: { type: 'navigate_view', view: 'watchlist' },
-      reply: `Opening Watchlist with ${ctx.instruments.length || 10} configured markets.`,
+      reply: `Opening Watchlist with ${ctx.instruments.length || 10} live streaming markets.${breadth}`,
     };
   }
 
-  if (/\b(explore)\b/i.test(q) && (hasNavVerb || /^explore(\s+markets?)?$/i.test(q))) {
+  if (/\b(explore(\s+markets?)?|discover(\s+markets?)?)\b/i.test(q)) {
     return {
       action: 'navigate',
       path: '/explore',
       command: { type: 'navigate_view', view: 'explore' },
-      reply: 'Opening Explore Markets to browse historical datasets, sessions, and recent trades.',
+      reply: 'Opening Explore Markets to browse live spot cards, datasets, saved sessions, and recent trades.',
     };
   }
 
@@ -608,7 +621,7 @@ async function evaluateSingleStep(
     };
   }
 
-  if (/\b(backtest|backtester|strategy\s+tester)\b/i.test(q)) {
+  if (/\b(back\s*test(er|ing)?|strategy\s+tester)\b/i.test(q)) {
     return {
       action: 'navigate',
       path: '/backtest',
@@ -626,7 +639,7 @@ async function evaluateSingleStep(
     };
   }
 
-  if (/\b(profile|my\s+account\s+page)\b/i.test(q) && (hasNavVerb || /^(my\s+)?profile$/i.test(q))) {
+  if (/\b(profile|my\s+account(\s+page)?|trader\s+profile)\b/i.test(q)) {
     return {
       action: 'navigate',
       path: '/profile',
@@ -635,7 +648,7 @@ async function evaluateSingleStep(
     };
   }
 
-  if (/\b(settings|starting\s+capital|reset\s+account|sign\s+in|log\s*in)\b/i.test(q) && (hasNavVerb || /\b(reset|change|configure|settings)\b/i.test(q))) {
+  if (/\b(settings?|starting\s+capital|reset\s+account|sign\s+in|log\s*in|account\s+settings?)\b/i.test(q)) {
     return {
       action: 'navigate',
       path: '/settings',
@@ -644,12 +657,105 @@ async function evaluateSingleStep(
     };
   }
 
-  if (/\b(compare(\s+instruments|\s+markets|\s+panel)?)\b/i.test(q) && (hasNavVerb || /^compare/i.test(q))) {
+  if (/\b(compare(\s+instruments|\s+markets|\s+panel)?)\b/i.test(q)) {
     return {
       action: 'navigate',
       path: '/compare',
       command: { type: 'open_compare' },
       reply: 'Opening the Instrument Comparison panel on your chart workspace.',
+    };
+  }
+
+  if (/\b(drawing\s+tools?|draw\s+tools?|tool\s+pill|pen\s+tool)\b/i.test(q)) {
+    const hide = /\b(hide|close|off|disable)\b/i.test(q);
+    return {
+      action: 'navigate',
+      path: '/chart',
+      command: { type: 'toggle_drawings', show: !hide },
+      reply: hide ? 'Hiding the floating drawing toolbar.' : 'Showing the floating drawing toolbar on your chart.',
+    };
+  }
+
+  if (/\bsave\s+(my\s+)?drawings?\b/i.test(q)) {
+    return {
+      action: 'navigate',
+      path: '/chart',
+      command: { type: 'save_drawings' },
+      reply: `Saving your drawings for ${ctx.symbol}.`,
+    };
+  }
+
+  if (/\bundo(\s+(last\s+)?drawing)?\b/i.test(q)) {
+    return {
+      action: 'navigate',
+      path: '/chart',
+      command: { type: 'undo_drawing' },
+      reply: 'Undoing the last drawing.',
+    };
+  }
+
+  if (/\bredo(\s+(last\s+)?drawing)?\b/i.test(q)) {
+    return {
+      action: 'navigate',
+      path: '/chart',
+      command: { type: 'redo_drawing' },
+      reply: 'Redoing the drawing.',
+    };
+  }
+
+  if (/\b(ohlc(\s+overlay)?|candle\s+info)\b/i.test(q)) {
+    const hide = /\b(hide|close|off)\b/i.test(q);
+    return {
+      action: 'navigate',
+      path: '/chart',
+      command: { type: 'toggle_ohlc', show: !hide },
+      reply: hide ? 'Hiding the OHLC overlay.' : 'Showing the OHLC and active indicators overlay on your chart.',
+    };
+  }
+
+  if (/\b(restart\s+(bar\s+)?replay|reset\s+replay)\b/i.test(q)) {
+    return {
+      action: 'navigate',
+      path: '/chart',
+      command: { type: 'restart_replay' },
+      reply: 'Restarting your current Bar Replay session.',
+    };
+  }
+
+  // Live market overview / top gainers / losers / movers across all 10 ReplayDesk markets
+  if (
+    /\b(top\s+gainers?|biggest\s+movers?|top\s+movers?|market\s+movers?|live\s+markets?|market\s+overview|market\s+summary|which\s+market\s+is\s+(up|down|moving|best|worst)|best\s+performing|worst\s+performing|live\s+prices?|all\s+prices?)\b/i.test(
+      q
+    )
+  ) {
+    const tickers = ctx.liveTickers ? Object.values(ctx.liveTickers) : [];
+    if (tickers.length === 0) {
+      return {
+        action: 'navigate',
+        path: '/watchlist',
+        command: { type: 'navigate_view', view: 'watchlist' },
+        reply: 'Opening the live Watchlist so you can see all 10 markets streaming in real time.',
+      };
+    }
+    const sorted = [...tickers].sort((a, b) => b.change_pct - a.change_pct);
+    const best = sorted[0];
+    const worst = sorted[sorted.length - 1];
+    const upCount = tickers.filter((t) => t.change_pct >= 0).length;
+    return {
+      action: 'answer',
+      reply: `Across ${tickers.length} live ReplayDesk markets, ${upCount} are up and ${tickers.length - upCount} are down. The top gainer is ${best.symbol} at ${fmtPrice(best.price, best.price_precision)} (${best.change_pct >= 0 ? '+' : ''}${best.change_pct.toFixed(2)}%), and the weakest is ${worst.symbol} at ${fmtPrice(worst.price, worst.price_precision)} (${worst.change_pct >= 0 ? '+' : ''}${worst.change_pct.toFixed(2)}%).`,
+    };
+  }
+
+  // Full website overview / "tell me everything"
+  if (/\b(everything|full\s+status|account\s+summary|dashboard\s+summary|overview)\b/i.test(q)) {
+    const acc = ctx.analytics?.account;
+    const bal = acc ? fmtUsd(acc.current_balance) : '$100,000.00';
+    const eq = acc ? fmtUsd(acc.current_equity) : bal;
+    const mode = ctx.liveMode ? 'Live Chart mode' : ctx.replayActive ? 'Bar Replay mode' : 'Chart mode';
+    return {
+      action: 'answer',
+      reply: `Here is your ReplayDesk overview. You are on ${ctx.activeView} viewing ${ctx.symbol} (${ctx.timeframe}) in ${mode}. Account balance is ${bal}, equity is ${eq}, with ${ctx.positions.length} open positions, ${ctx.pendingOrders.length} pending orders, ${ctx.trades.length} closed trades, ${ctx.sessionsCount} saved sessions, ${ctx.notesCount} journal notes, and ${ctx.unreadAlertsCount} unread alerts.`,
     };
   }
 

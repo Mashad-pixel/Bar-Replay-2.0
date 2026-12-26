@@ -759,6 +759,42 @@ export default function App() {
         setActiveView('chart');
         void changeLayout(cmd.layout);
         break;
+      case 'toggle_drawings':
+        setActiveView('chart');
+        setShowFavPill((v) => (cmd.show === undefined ? !v : cmd.show));
+        break;
+      case 'save_drawings':
+        setActiveView('chart');
+        writeSavedDrawings(symbol, drawings);
+        setInfoMsg('Drawings saved for ' + symbol);
+        break;
+      case 'undo_drawing':
+        if (drawings.length > 0) {
+          const last = drawings[drawings.length - 1];
+          setDrawings((p) => p.slice(0, -1));
+          setRedoStack((r) => [...r, last]);
+        }
+        break;
+      case 'redo_drawing':
+        if (redoStack.length > 0) {
+          const it = redoStack[redoStack.length - 1];
+          setRedoStack((r) => r.slice(0, -1));
+          setDrawings((p) => [...p, it]);
+        }
+        break;
+      case 'toggle_ohlc':
+        setActiveView('chart');
+        setShowOhlcOverlay((v) => (cmd.show === undefined ? !v : cmd.show));
+        break;
+      case 'restart_replay':
+        setActiveView('chart');
+        if (!liveMode) {
+          void api
+            .restart()
+            .then(setState)
+            .catch((e) => setErrorMsg(e instanceof Error ? e.message : 'Could not restart replay'));
+        }
+        break;
       case 'enter_replay':
         setActiveView('chart');
         if (!showReplayBar) {

@@ -239,6 +239,52 @@ describe('ReplayDesk Siri Website Voice Assistant', () => {
     expect(res.reply).toContain('Opening your Trade Journal');
   });
 
+  it('opens Watchlist for watchlist and spaced ASR variant "watch list", plus full site controls', async () => {
+    const wl1 = await evaluateWebsiteVoiceQuery('Orb, open watchlist', makeContext());
+    expect(wl1.command).toEqual({ type: 'navigate_view', view: 'watchlist' });
+    expect(wl1.reply).toContain('Opening Watchlist');
+
+    const wl2 = await evaluateWebsiteVoiceQuery('Orb, open watch list', makeContext());
+    expect(wl2.command).toEqual({ type: 'navigate_view', view: 'watchlist' });
+
+    const btSpaced = await evaluateWebsiteVoiceQuery('Orb, open back test', makeContext());
+    expect(btSpaced.command).toEqual({ type: 'navigate_view', view: 'backtest' });
+
+    const draw = await evaluateWebsiteVoiceQuery('Show drawing tools', makeContext());
+    expect(draw.command).toEqual({ type: 'toggle_drawings', show: true });
+
+    const saveDrw = await evaluateWebsiteVoiceQuery('Save drawings', makeContext());
+    expect(saveDrw.command).toEqual({ type: 'save_drawings' });
+
+    const overview = await evaluateWebsiteVoiceQuery('Tell me everything', makeContext());
+    expect(overview.action).toBe('answer');
+    expect(overview.reply).toContain('ReplayDesk overview');
+    expect(overview.reply).toContain('$101,250.00');
+
+    const movers = await evaluateWebsiteVoiceQuery(
+      'What are the top gainers?',
+      makeContext({
+        liveTickers: {
+          'XAU/USD': {
+            symbol: 'XAU/USD', display_name: 'Gold', asset_category: 'Metals', price_precision: 2,
+            price: 2660, bid: 2659.9, ask: 2660.1, spread: 0.2, change: 12, change_pct: 0.45,
+            high_24h: 2665, low_24h: 2645, sparkline: [2648, 2660], direction: 'up', timestamp: 1,
+            provider: 'test', market_open: true,
+          },
+          'EUR/USD': {
+            symbol: 'EUR/USD', display_name: 'Euro', asset_category: 'Forex', price_precision: 5,
+            price: 1.041, bid: 1.0409, ask: 1.0411, spread: 0.0002, change: -0.002, change_pct: -0.19,
+            high_24h: 1.044, low_24h: 1.040, sparkline: [1.043, 1.041], direction: 'down', timestamp: 1,
+            provider: 'test', market_open: true,
+          },
+        },
+      })
+    );
+    expect(movers.action).toBe('answer');
+    expect(movers.reply).toContain('top gainer is XAU/USD');
+    expect(movers.reply).toContain('weakest is EUR/USD');
+  });
+
   it('opens stats panel AND speaks trading stats when user asks to check stats', async () => {
     const res = await evaluateWebsiteVoiceQuery('Check my stats', makeContext());
     expect(res.action).toBe('navigate');
