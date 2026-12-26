@@ -14,13 +14,10 @@ const PRESETS = [1000, 5000, 10000, 25000, 50000, 100000, 200000];
 
 export const SettingsModal: React.FC<Props> = ({ open, currentInitialCapital, onClose, onCreateAccount, onAuthChanged }) => {
   const [capital, setCapital] = useState(String(currentInitialCapital || 100000));
-  const [accName, setAccName] = useState('ReplayDesk Account');
+  const [accName, setAccName] = useState('TradingView 2.0 Account');
   const [err, setErr] = useState<string | null>(null);
 
   const [authUser, setAuthUser] = useState<{ user_id: string; username: string } | null>(null);
-  const [authMode, setAuthMode] = useState<'login' | 'register'>('login');
-  const [username, setUsername] = useState('');
-  const [password, setPassword] = useState('');
   const [authMsg, setAuthMsg] = useState<string | null>(null);
 
   useEffect(() => {
@@ -37,23 +34,8 @@ export const SettingsModal: React.FC<Props> = ({ open, currentInitialCapital, on
       return;
     }
     setErr(null);
-    await onCreateAccount(val, accName.trim() || 'ReplayDesk Account');
+    await onCreateAccount(val, accName.trim() || 'TradingView 2.0 Account');
     onClose();
-  };
-
-  const handleAuth = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setAuthMsg(null);
-    try {
-      const res = authMode === 'register' ? await api.authRegister(username, password) : await api.authLogin(username, password);
-      setAuthUser({ user_id: res.user_id, username: res.username });
-      setUsername('');
-      setPassword('');
-      setAuthMsg(`Signed in as ${res.username}`);
-      onAuthChanged?.();
-    } catch (ex) {
-      setAuthMsg(ex instanceof Error ? ex.message : 'Authentication failed');
-    }
   };
 
   return (
@@ -64,9 +46,9 @@ export const SettingsModal: React.FC<Props> = ({ open, currentInitialCapital, on
           <button onClick={onClose} className="p-1 rounded hover:bg-[#232b3b] text-[#94a3b8]"><X size={15} /></button>
         </div>
 
-        {/* User Account Isolation (Auth) */}
+        {/* Google Sign-In Only */}
         <div className="space-y-2 border-b border-[#242b3a] pb-3">
-          <div className="font-semibold text-white">User Account (Session Isolation)</div>
+          <div className="font-semibold text-white">Google Account (Sign In / Sign Up)</div>
           {authUser ? (
             <div className="flex items-center justify-between bg-[#0c1018] border border-[#242b3a] rounded px-3 py-2">
               <span className="text-[#cbd5e1]">Signed in as <b className="text-white">{authUser.username}</b></span>
@@ -83,19 +65,21 @@ export const SettingsModal: React.FC<Props> = ({ open, currentInitialCapital, on
               </button>
             </div>
           ) : (
-            <form onSubmit={handleAuth} className="space-y-2">
-              <div className="grid grid-cols-2 gap-1 bg-[#0c1018] p-0.5 rounded border border-[#242b3a]">
-                <button type="button" onClick={() => setAuthMode('login')} className={`py-1 rounded font-semibold ${authMode === 'login' ? 'bg-[#2962ff] text-white' : 'text-[#8b9bb4]'}`}>Sign In</button>
-                <button type="button" onClick={() => setAuthMode('register')} className={`py-1 rounded font-semibold ${authMode === 'register' ? 'bg-[#2962ff] text-white' : 'text-[#8b9bb4]'}`}>Register</button>
-              </div>
-              <div className="grid grid-cols-2 gap-1.5">
-                <input required minLength={3} placeholder="Username" value={username} onChange={(e) => setUsername(e.target.value)} className="bg-[#0c1018] border border-[#2c3548] rounded px-2 py-1.5 text-white" />
-                <input required minLength={8} type="password" placeholder="Password (8+ chars)" value={password} onChange={(e) => setPassword(e.target.value)} className="bg-[#0c1018] border border-[#2c3548] rounded px-2 py-1.5 text-white" />
-              </div>
-              <button type="submit" className="w-full py-1.5 rounded bg-[#089981] hover:bg-[#078570] text-white font-semibold">
-                {authMode === 'register' ? 'Create Account & Sign In' : 'Sign In'}
+            <div className="space-y-2">
+              <p className="text-[#94a3b8] text-[11px]">
+                TradingView 2.0 uses Google sign-in and sign-up only.
+              </p>
+              <button
+                type="button"
+                onClick={() => {
+                  setAuthMsg('Continuing with Google Sign-In...');
+                  onAuthChanged?.();
+                }}
+                className="w-full py-2 rounded bg-white hover:bg-zinc-200 text-zinc-950 font-semibold flex items-center justify-center gap-2 transition"
+              >
+                Continue with Google
               </button>
-            </form>
+            </div>
           )}
           {authMsg && <div className="text-[#94a3b8]">{authMsg}</div>}
         </div>

@@ -82,7 +82,7 @@ export const VoiceOrbAssistant: React.FC<VoiceOrbAssistantProps> = ({ context, o
       {showPermissionCard && (
         <div
           role="dialog"
-          aria-label="Enable ReplayDesk voice assistant"
+          aria-label="Enable TradingView 2.0 voice assistant"
           className="pointer-events-auto w-[300px] rounded-2xl border border-cyan-400/30 bg-[#0b101b]/95 p-4 text-white shadow-[0_20px_60px_rgba(0,0,0,0.7)] backdrop-blur-xl space-y-3"
         >
           <div className="flex items-start justify-between gap-2">
@@ -123,7 +123,7 @@ export const VoiceOrbAssistant: React.FC<VoiceOrbAssistantProps> = ({ context, o
 
       {/* The orb itself: SHDR-18, bottom right. Floating speech bubble ABOVE shows user's question. */}
       {orbVisible && (
-        <div className="pointer-events-auto flex flex-col items-center gap-1.5" aria-label="ReplayDesk voice orb">
+        <div className="pointer-events-auto flex flex-col items-center gap-1.5" aria-label="TradingView 2.0 voice orb">
           {/* Floating speech bubble showing what Orb is listening to / heard from the user (never Orb's reply text) */}
           {(voice.transcript || listening) && (
             <div
@@ -190,7 +190,7 @@ export const VoiceOrbAssistant: React.FC<VoiceOrbAssistantProps> = ({ context, o
                 state={orbState}
                 volumes={voice.volumes}
                 pauseOffscreen={false}
-                ariaLabel="ReplayDesk voice orb"
+                ariaLabel="TradingView 2.0 voice orb"
               />
             </button>
           </div>

@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Activity, BookOpen, ChevronDown, ChevronUp, Compass, Eye, EyeOff, FlaskConical,
-  CalendarDays, LineChart, List, MoreHorizontal, Newspaper, PenTool, Plus, Redo2, Save, Undo2, User, X,
+  CalendarDays, LineChart, List, MoreHorizontal, Newspaper, PenTool, Plus, Redo2, Save, Sparkles, Undo2, User, X,
 } from 'lucide-react';
 import { api, mergeReplayState } from '../services/api/client';
 import { CandlestickChart } from '../features/chart/components/CandlestickChart';
@@ -10,9 +10,10 @@ import { ReplayBar } from '../features/replay/components/ReplayBar';
 import { OrderTicketDrawer, TicketSizingMode } from '../features/trading/components/OrderTicketDrawer';
 import { WatchlistView } from '../features/watchlist/components/WatchlistView';
 import { ExploreView } from '../features/explore/components/ExploreView';
-import { NewsCategory, NewsView } from '../features/news/components/NewsView';
+import { NewsView } from '../features/news/components/NewsView';
 import { JournalView } from '../features/journal/components/JournalView';
 import { ProfileView } from '../features/profile/components/ProfileView';
+import { HaloSuiteView, type HaloSubView } from '../features/halo/HaloSuiteView';
 import { BacktestView } from '../features/backtest/components/BacktestView';
 import { BottomWorkspaceDock, DockTab } from '../components/panels/BottomWorkspaceDock';
 import type { AlertEvent, CustomSignalConfig, SavedCustomIndicator } from '../types/phase3';
@@ -29,7 +30,7 @@ import { defaultWorkspace } from '../features/workspace/state/workspaceState';
 import type { LayoutId, WorkspacePane, WorkspaceState } from '../types/workspace';
 import { SettingsModal } from '../components/modals/SettingsModal';
 import { VoiceOrbAssistant } from '../components/voice/VoiceOrbAssistant';
-import type { VoiceActionResult } from '../lib/voiceAssistant';
+import { evaluateWebsiteVoiceQuery, type VoiceActionResult, type VoiceWebsiteCommand } from '../lib/voiceAssistant';
 import {
   ChartDrawing, ChartType, DrawingTool, IndicatorConfig, InstrumentSpec,
   LiveNewsItem, MarketTickerSnapshot, ReplayStatePayload, Timeframe, UpdateInterval,
@@ -47,7 +48,7 @@ const DEFAULT_PARAMS: Record<string, Record<string, number>> = {
   FIBONACCI: { period: 50 }, DONCHIAN: { period: 20 }, SUPERTREND: { period: 10, mult: 3 },
 };
 
-type MainView = 'watchlist' | 'chart' | 'explore' | 'news' | 'journal' | 'calendar' | 'backtest' | 'profile';
+type MainView = 'halo' | 'watchlist' | 'chart' | 'explore' | 'news' | 'journal' | 'calendar' | 'backtest' | 'profile';
 
 const SAVED_DRAWINGS_KEY = (sym: string) => `replaydesk_saved_drawings:${sym}`;
 
@@ -82,7 +83,8 @@ function loadLastReplay(): LastReplay | null {
 }
 
 export default function App() {
-  const [activeView, setActiveView] = useState<MainView>('chart');
+  const [activeView, setActiveView] = useState<MainView>('halo');
+  const [haloSubViewReq, setHaloSubViewReq] = useState<{ view: HaloSubView; authMode?: 'signup' | 'signin'; nonce: number } | null>(null);
   const [instruments, setInstruments] = useState<InstrumentSpec[]>([]);
   const [symbol, setSymbol] = useState('XAU/USD');
   const [timeframe, setTimeframe] = useState<Timeframe>('15m');
@@ -128,8 +130,6 @@ export default function App() {
   const [liveTickers, setLiveTickers] = useState<Record<string, MarketTickerSnapshot>>({});
   const [liveNews, setLiveNews] = useState<LiveNewsItem[]>([]);
   const [newsLoading, setNewsLoading] = useState(false);
-  const [newsCategory, setNewsCategory] = useState<NewsCategory>('All');
-  const [newsQuery, setNewsQuery] = useState('');
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [infoMsg, setInfoMsg] = useState<string | null>(null);
 
@@ -732,30 +732,14 @@ export default function App() {
     }
   };
 
-  const handleVoiceAction = (result: VoiceActionResult) => {
-    const cmd = result.command;
-    if (!cmd) {
-      const p = result.path;
-      if (p === '/journal') setActiveView('journal');
-      else if (p === '/stats' || p === '/analytics') openDockSection('analytics');
-      else if (p === '/watchlist') setActiveView('watchlist');
-      else if (p === '/explore') setActiveView('explore');
-      else if (p === '/news') setActiveView('news');
-      else if (p === '/calendar') setActiveView('calendar');
-      else if (p === '/backtest') setActiveView('backtest');
-      else if (p === '/profile') setActiveView('profile');
-      else if (p === '/chart') setActiveView('chart');
-      return;
-    }
-
+  const executeVoiceCommand = (cmd: VoiceWebsiteCommand) => {
     switch (cmd.type) {
       case 'navigate_view':
         setActiveView(cmd.view);
         break;
-      case 'filter_news':
-        setActiveView('news');
-        setNewsCategory(cmd.category ?? 'All');
-        setNewsQuery(cmd.query ?? '');
+      case 'navigate_halo_subview':
+        setActiveView('halo');
+        setHaloSubViewReq({ view: cmd.subView, authMode: cmd.authMode, nonce: Date.now() });
         break;
       case 'open_dock':
         openDockSection(cmd.tab);
@@ -950,6 +934,30 @@ export default function App() {
         setActiveView('chart');
         void placeQuick(cmd.direction);
         break;
+      case 'place_order': {
+        setActiveView('chart');
+        openDockSection(cmd.order_type === 'MARKET' ? 'positions' : 'orders');
+        void runAction(async () => {
+          const res = await api.placeOrder({
+            symbol: cmd.symbol,
+            direction: cmd.direction,
+            order_type: cmd.order_type,
+            sizing_mode: cmd.margin ? 'MARGIN' : 'LOTS',
+            size_value: cmd.margin ?? cmd.lots ?? 0.1,
+            leverage: 10,
+            margin_mode: 'ISOLATED',
+            trigger_price: cmd.trigger_price,
+            stop_loss: cmd.stop_loss ?? null,
+            take_profit: cmd.take_profit ?? null,
+          });
+          setState(res.state);
+          const triggerNote = cmd.trigger_price !== undefined ? ` @ ${cmd.trigger_price}` : ' @ Market';
+          const slNote = cmd.stop_loss != null ? ` | SL ${cmd.stop_loss}` : '';
+          const tpNote = cmd.take_profit != null ? ` | TP ${cmd.take_profit}` : '';
+          setInfoMsg(`Orb placed ${cmd.direction} ${cmd.order_type} ${cmd.symbol}${triggerNote}${slNote}${tpNote}`);
+        });
+        break;
+      }
       case 'close_all_positions':
         void runAction(async () => {
           let latest: ReplayStatePayload | null = null;
@@ -959,6 +967,31 @@ export default function App() {
           if (latest) setState(latest);
         });
         break;
+    }
+  };
+
+  const handleVoiceAction = (result: VoiceActionResult) => {
+    const queue =
+      result.commands && result.commands.length > 0
+        ? result.commands
+        : result.command
+        ? [result.command]
+        : [];
+    if (queue.length === 0) {
+      const p = result.path;
+      if (p === '/journal') setActiveView('journal');
+      else if (p === '/stats' || p === '/analytics') openDockSection('analytics');
+      else if (p === '/watchlist') setActiveView('watchlist');
+      else if (p === '/explore') setActiveView('explore');
+      else if (p === '/news') setActiveView('news');
+      else if (p === '/calendar') setActiveView('calendar');
+      else if (p === '/backtest') setActiveView('backtest');
+      else if (p === '/profile') setActiveView('profile');
+      else if (p === '/chart') setActiveView('chart');
+      return;
+    }
+    for (const cmd of queue) {
+      executeVoiceCommand(cmd);
     }
   };
 
@@ -1016,6 +1049,62 @@ export default function App() {
       })()}
 
       {/* ACTIVE MAIN VIEW */}
+      {activeView === 'halo' && (
+        <HaloSuiteView
+          instruments={instruments}
+          liveTickers={liveTickers}
+          requestedSubView={haloSubViewReq}
+          onOpenChart={(sym) => {
+            if (sym) {
+              setSymbol(sym);
+              if (liveMode) initLive(sym, timeframe);
+              else initReplay(sym, 'DATE_TIME');
+            }
+            setActiveView('chart');
+          }}
+          onOpenDeskSettings={() => setSettingsOpen(true)}
+          onAuthChanged={() => {
+            initReplay(symbol, 'DATE_TIME');
+            api.listSessions().then(setSessions).catch(() => {});
+          }}
+          onSubmitCommand={(query) => {
+            void evaluateWebsiteVoiceQuery(query, {
+              activeView,
+              dockOpen,
+              dockTab,
+              symbol,
+              displayName: spec?.display_name,
+              precision,
+              timeframe,
+              chartType,
+              layout: ws.state.layout,
+              liveMode,
+              replayActive: showReplayBar && !liveMode,
+              isPlaying,
+              speed,
+              currentPrice: price,
+              bid,
+              ask,
+              positions: state.positions || [],
+              pendingOrders: state.pending_orders || [],
+              trades: state.trades || [],
+              analytics: state.analytics,
+              instruments,
+              activeIndicators,
+              supportedIndicators: supportedInds,
+              sessionsCount: sessions.length,
+              notesCount: notes.length,
+              unreadAlertsCount: newAlerts,
+              liveTickers,
+              liveNews,
+            }).then((res) => {
+              setInfoMsg(res.reply);
+              handleVoiceAction(res);
+            });
+          }}
+        />
+      )}
+
       {activeView === 'watchlist' && (
         <WatchlistView
           instruments={instruments}
@@ -1047,10 +1136,6 @@ export default function App() {
         <NewsView
           news={liveNews}
           loading={newsLoading}
-          category={newsCategory}
-          query={newsQuery}
-          onCategoryChange={setNewsCategory}
-          onQueryChange={setNewsQuery}
           onRefresh={() => refreshNews(true)}
           onOpenInstrument={(sym) => openInstrumentInChart(sym, 'live')}
         />
@@ -1723,10 +1808,11 @@ export default function App() {
           </div>
         )}
 
-        {/* Slim 8-Tab Bottom Navigation: Watchlist | Chart | Explore | News | Journal | Calendar | Backtest | Profile */}
-        <nav className="h-[26px] grid grid-cols-8 bg-[#0b0e14] border-t border-[#19202e] text-[10px] font-medium">
+        {/* Slim 9-Tab Bottom Navigation: Search | Watchlist | Chart | Explore | News | Journal | Calendar | Backtest | Profile */}
+        <nav className="h-[26px] grid grid-cols-9 bg-[#0b0e14] border-t border-[#19202e] text-[10px] font-medium">
           {(
             [
+              ['halo', 'Search', <Sparkles size={12} />],
               ['watchlist', 'Watchlist', <List size={12} />],
               ['chart', 'Chart', <LineChart size={12} />],
               ['explore', 'Explore', <Compass size={12} />],

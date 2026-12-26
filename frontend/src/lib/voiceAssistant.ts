@@ -1,5 +1,4 @@
 import type { DockTab } from '../components/panels/BottomWorkspaceDock';
-import type { NewsCategory } from '../features/news/components/NewsView';
 import type {
   AnalyticsPayload,
   ChartType,
@@ -15,6 +14,7 @@ import type {
 import type { LayoutId } from '../types/workspace';
 
 export type AssistantMainView =
+  | 'halo'
   | 'watchlist'
   | 'chart'
   | 'explore'
@@ -26,7 +26,7 @@ export type AssistantMainView =
 
 export type VoiceWebsiteCommand =
   | { type: 'navigate_view'; view: AssistantMainView }
-  | { type: 'filter_news'; category?: NewsCategory; query?: string }
+  | { type: 'navigate_halo_subview'; subView: 'search' | 'auth' | 'settings'; authMode?: 'signup' | 'signin' }
   | { type: 'open_dock'; tab: DockTab }
   | { type: 'close_dock' }
   | { type: 'open_settings' }
@@ -54,6 +54,17 @@ export type VoiceWebsiteCommand =
   | { type: 'apply_core4'; withVwap: boolean }
   | { type: 'clear_indicators' }
   | { type: 'place_quick_order'; direction: 'LONG' | 'SHORT' }
+  | {
+      type: 'place_order';
+      symbol: string;
+      direction: 'LONG' | 'SHORT';
+      order_type: 'MARKET' | 'LIMIT' | 'STOP';
+      trigger_price?: number;
+      stop_loss?: number | null;
+      take_profit?: number | null;
+      lots?: number;
+      margin?: number;
+    }
   | { type: 'close_all_positions' }
   | { type: 'dismiss_orb' };
 
@@ -112,7 +123,7 @@ const DISMISS_ORB_PHRASE_REGEX =
   /\b(?:hide|close|dismiss|minimize|exit)\s+(?:the\s+|this\s+)?orbs?\b/i;
 
 const WAKE_PHRASE_REGEX =
-  /(?:^|[\s,!.?-]+)(?:(?:hey|hay|hi|hello|okay|ok|yo)[\s,!.?-]+)?(?:orbs?|aurbs?|orbes?|oarb)\b/i;
+  /(?:^|[\s,!.?-]+)(?:(?:hey|hay|hi|hello|okay|ok|yo)[\s,!.?-]+)?orbs?\b/i;
 
 const WAKE_FILLER_ONLY_REGEX =
   /^(?:[\s,!.?:\-]+)?(?:help(?:\s+me)?(?:\s+out)?|please|now|right\s+now|here|bro|buddy|there|with\s+my\s+work|from\s+my\s+work|with\s+this|with\s+something)?[\s,!.?:\-]*$/i;
@@ -152,7 +163,7 @@ export function parseWakeWord(rawText: string): WakeWordParseResult {
 }
 
 const WEBSITE_ONLY_REFUSAL =
-  "I only answer questions and perform actions inside ReplayDesk on this website. You can ask me about any page or live market here—like 'open watchlist', 'open explore', 'open journal', 'check my stats', 'open backtest', 'open calendar', 'open profile', 'is there any trades which have been taken?', 'where did I lose?', or 'what is the price of Gold?'.";
+  "I only answer questions and perform actions inside TradingView 2.0 on this website. You can ask me to place orders (like 'buy gold when it reaches 3500 with stop loss 3450 and take profit 3700'), open any page ('open watchlist', 'open search', 'open journal', 'open backtest', 'check my stats'), or check live prices.";
 
 const EXTERNAL_SITE_PATTERNS =
   /\b(youtube|google|gmail|facebook|instagram|tiktok|netflix|amazon|spotify|whatsapp|twitter|reddit|wikipedia|chatgpt|weather|forecast|temperature|recipe|cooking|movie|football|cricket|basketball|president|prime minister|election|joke|poem|horoscope)\b/i;
@@ -230,25 +241,16 @@ function precisionForSymbol(symbol: string, ctx: WebsiteVoiceContext): number {
   return symbol.includes('JPY') ? 3 : symbol.startsWith('XA') || symbol === 'USOIL' ? 2 : 5;
 }
 
-function friendlySymbolName(symbol: string, ctx: WebsiteVoiceContext): string {
-  const found = INSTRUMENT_ALIASES.find((a) => a.symbol === symbol);
-  if (found) return found.label;
-  const spec = ctx.instruments.find((i) => i.symbol === symbol);
-  return spec ? `${spec.display_name} (${symbol})` : symbol;
-}
-
 function describeSinglePosition(pos: OpenPosition, ctx: WebsiteVoiceContext): string {
   const prec = precisionForSymbol(pos.symbol, ctx);
   const lots = Number(pos.lots ?? 0);
   const upnl = Number(pos.unrealized_pnl ?? 0);
-  const sideWord = pos.direction === 'LONG' ? 'buy' : 'sell';
-  const label = friendlySymbolName(pos.symbol, ctx);
   const pnlWord =
     upnl > 0
-      ? `Your current profit is ${fmtUsd(upnl)}`
+      ? `an unrealized profit of ${fmtSignedUsd(upnl)}`
       : upnl < 0
-      ? `Your current loss is ${fmtUsd(Math.abs(upnl))}`
-      : 'You are at breakeven with $0.00 P&L';
+      ? `an unrealized loss of ${fmtSignedUsd(upnl)}`
+      : 'breakeven ($0.00 unrealized P&L)';
   const stops: string[] = [];
   if (pos.stop_loss !== null && pos.stop_loss !== undefined) {
     stops.push(`stop-loss at ${fmtPrice(pos.stop_loss, prec)}`);
@@ -257,41 +259,7 @@ function describeSinglePosition(pos: OpenPosition, ctx: WebsiteVoiceContext): st
     stops.push(`take-profit at ${fmtPrice(pos.take_profit, prec)}`);
   }
   const stopText = stops.length > 0 ? `, with ${stops.join(' and ')}` : '';
-  return `a ${sideWord} position in ${label}, ${lots.toFixed(2)} lots (${pos.leverage}x ${pos.margin_mode.toLowerCase()}), entered at ${fmtPrice(pos.entry_price, prec)}, currently at ${fmtPrice(pos.mark_price, prec)}${stopText}. ${pnlWord}`;
-}
-
-const ORDINAL_WORDS: Record<string, number> = {
-  first: 1, second: 2, third: 3, fourth: 4, fifth: 5,
-  sixth: 6, seventh: 7, eighth: 8, ninth: 9, tenth: 10,
-  eleventh: 11, twelfth: 12, thirteenth: 13, fourteenth: 14, fifteenth: 15,
-  sixteenth: 16, seventeenth: 17, eighteenth: 18, nineteenth: 19, twentieth: 20,
-};
-
-function parseNewsOrdinal(q: string): number | 'last' | null {
-  if (/\b(last|oldest|final)\s+(news|headline|story|article|item)\b/i.test(q)) {
-    return 'last';
-  }
-  const numMatch = q.match(/\b(\d{1,2})\s*(?:st|nd|rd|th)\s*(?:news|headline|story|article|item)?\b/i)
-    || q.match(/\b(?:news|headline|story|article|number|#)\s*(?:number\s*)?(\d{1,2})\b/i);
-  if (numMatch) {
-    const n = Number(numMatch[1]);
-    if (n >= 1 && n <= 60) return n;
-  }
-  for (const [word, n] of Object.entries(ORDINAL_WORDS)) {
-    if (new RegExp(`\\b${word}\\s+(?:news|headline|story|article|item)\\b`, 'i').test(q)) {
-      return n;
-    }
-  }
-  return null;
-}
-
-function matchNewsCategory(q: string): NewsCategory | null {
-  if (/\b(forex|fx|currenc(?:y|ies))\b/i.test(q)) return 'Forex';
-  if (/\b(metals?|bullion)\b/i.test(q)) return 'Metals';
-  if (/\b(energy)\b/i.test(q)) return 'Energy';
-  if (/\b(today('?s)?)\b/i.test(q)) return 'Today';
-  if (/\b(macro|general\s+markets?)\b/i.test(q)) return 'Markets';
-  return null;
+  return `${pos.direction} ${lots.toFixed(2)} lots on ${pos.symbol} (${pos.leverage}x ${pos.margin_mode.toLowerCase()}) entered at ${fmtPrice(pos.entry_price, prec)}, currently at ${fmtPrice(pos.mark_price, prec)} with ${pnlWord}${stopText}`;
 }
 
 export function buildTradesStatusReply(ctx: WebsiteVoiceContext): string {
@@ -302,24 +270,18 @@ export function buildTradesStatusReply(ctx: WebsiteVoiceContext): string {
       const summary = describeSinglePosition(positions[0], ctx);
       const closedNote =
         trades.length > 0
-          ? ` You also have ${trades.length} completed ${trades.length === 1 ? 'trade' : 'trades'} recorded.`
+          ? ` You also have ${trades.length} completed ${trades.length === 1 ? 'trade' : 'trades'} recorded in your journal.`
           : '';
-      return `Yes, you have ${summary}.${closedNote}`;
+      return `Yes, you have taken a trade. You are currently in a ${summary}.${closedNote}`;
     }
 
     const totalUnrealized = positions.reduce((acc, p) => acc + Number(p.unrealized_pnl ?? 0), 0);
-    const totalWord =
-      totalUnrealized > 0
-        ? `a total profit of ${fmtUsd(totalUnrealized)}`
-        : totalUnrealized < 0
-        ? `a total loss of ${fmtUsd(Math.abs(totalUnrealized))}`
-        : 'breakeven ($0.00)';
     const details = positions
       .slice(0, 3)
       .map((p) => describeSinglePosition(p, ctx))
-      .join(' Also, ');
+      .join('; ');
     const more = positions.length > 3 ? ` (plus ${positions.length - 3} more)` : '';
-    return `Yes, you currently have ${positions.length} active positions open: ${details}${more}. Overall you are at ${totalWord}.`;
+    return `Yes, you currently have ${positions.length} active positions open: ${details}${more}. Total unrealized P&L is ${fmtSignedUsd(totalUnrealized)}.`;
   }
 
   if (trades.length > 0) {
@@ -344,7 +306,7 @@ export function buildTradesStatusReply(ctx: WebsiteVoiceContext): string {
     return `No, you haven't currently taken any active trades—you have no open positions or completed trades yet, though you have ${pendingOrders.length} pending ${first.order_type} ${pendingOrders.length === 1 ? 'order' : 'orders'} (such as ${first.direction} ${first.symbol} at ${fmtPrice(first.trigger_price, prec)}).`;
   }
 
-  return "No, you haven't currently taken any trades. You have no open positions or completed trades on ReplayDesk right now.";
+  return "No, you haven't currently taken any trades. You have no open positions or completed trades on TradingView 2.0 right now.";
 }
 
 export function buildStatsSummaryReply(ctx: WebsiteVoiceContext, openingPanel: boolean): string {
@@ -397,6 +359,124 @@ function matchInstrument(q: string): { symbol: string; label: string } | null {
   return null;
 }
 
+function parseNumberToken(raw: string): number | null {
+  const cleaned = raw.replace(/[,$\s]/g, '');
+  const val = Number(cleaned);
+  return Number.isFinite(val) && val > 0 ? val : null;
+}
+
+/**
+ * Parses natural-language market & conditional/pending order commands with optional
+ * entry price, stop loss, take profit, and lot/margin sizing.
+ * Example: "buy gold when it reaches 3500 level mark and keep the stop loss at 3450 and take profit at 3700"
+ */
+export function parseTradeOrderCommand(
+  rawText: string,
+  ctx: WebsiteVoiceContext
+): VoiceActionResult | null {
+  const q = rawText.trim();
+  if (!q) return null;
+
+  // Must start with / contain an explicit trade action verb
+  const isBuy = /\b(?:buy|go\s+long|long|open\s+a?\s*long)\b/i.test(q);
+  const isSell = /\b(?:sell|go\s+short|short|open\s+a?\s*short)\b/i.test(q);
+  if (!isBuy && !isSell) return null;
+
+  // Ignore pure questions about losing/taking trades or "buying power"
+  if (/\b(have\s+i|did\s+i|where\s+did|why\s+did|how\s+to|what\s+is|explain|buying\s+power)\b/i.test(q)) {
+    return null;
+  }
+
+  // Must include either a trigger/price level, stop-loss, take-profit, lot size, or explicit market phrasing
+  const slMatch = q.match(
+    /\b(?:stop\s*-?\s*loss|stop\s+at|sl)\s*(?:is|at|to|=|:|of|around|near)?\s*\$?(\d[\d,]*(?:\.\d+)?)/i
+  );
+  const tpMatch = q.match(
+    /\b(?:take\s*-?\s*profit|target\s*(?:price)?|tp)\s*(?:is|at|to|=|:|of|around|near)?\s*\$?(\d[\d,]*(?:\.\d+)?)/i
+  );
+  const lotMatch = q.match(/\b(\d+(?:\.\d+)?)\s*(?:lots?|contracts?)\b/i);
+  const marginMatch = q.match(/\b(?:with|for|using)?\s*\$(\d[\d,]*(?:\.\d+)?)\s*(?:margin|usd|dollars?)?\b/i);
+
+  const entryMatch = q.match(
+    /\b(?:when\s+(?:it|price|market|[a-z/]+)\s+(?:reaches?|hits?|gets?\s+to|touches?|is\s+at|crosses?|breaks?|drops?\s+to|rises?\s+to|goes?\s+to)|reaches?|hits?|at\s+(?:the\s+|price\s+)?|entry\s*(?:at|price)?|price\s+(?:of|at)|limit\s+(?:at|price)?|stop\s+entry\s+(?:at)?)\s*\$?(\d[\d,]*(?:\.\d+)?)(?:\s*(?:level|mark|price|zone))?/i
+  );
+
+  // Guard against matching SL/TP number as entry price
+  let triggerPrice: number | null = null;
+  if (entryMatch) {
+    const candidate = parseNumberToken(entryMatch[1]);
+    const slVal = slMatch ? parseNumberToken(slMatch[1]) : null;
+    const tpVal = tpMatch ? parseNumberToken(tpMatch[1]) : null;
+    if (candidate !== null && candidate !== slVal && candidate !== tpVal) {
+      triggerPrice = candidate;
+    }
+  }
+
+  const stopLoss = slMatch ? parseNumberToken(slMatch[1]) : null;
+  const takeProfit = tpMatch ? parseNumberToken(tpMatch[1]) : null;
+  const lots = lotMatch ? parseNumberToken(lotMatch[1]) : null;
+  const margin = !lotMatch && marginMatch ? parseNumberToken(marginMatch[1]) : null;
+
+  const hasOrderDetails =
+    triggerPrice !== null || stopLoss !== null || takeProfit !== null || lots !== null;
+  if (!hasOrderDetails) return null;
+
+  const direction: 'LONG' | 'SHORT' = isBuy && !isSell ? 'LONG' : isSell && !isBuy ? 'SHORT' : 'LONG';
+  const inst = matchInstrument(q);
+  const targetSymbol = inst ? inst.symbol : ctx.symbol;
+  const targetLabel = inst ? inst.label : ctx.displayName || ctx.symbol;
+  const prec = precisionForSymbol(targetSymbol, ctx);
+
+  // Reference price for choosing LIMIT vs STOP when a trigger price is specified
+  const ticker = ctx.liveTickers?.[targetSymbol];
+  const refPrice =
+    ticker?.price ?? (targetSymbol === ctx.symbol ? ctx.currentPrice : null);
+
+  let orderType: 'MARKET' | 'LIMIT' | 'STOP' = 'MARKET';
+  if (triggerPrice !== null) {
+    if (/\blimit\b/i.test(q)) {
+      orderType = 'LIMIT';
+    } else if (/\bstop\s+(?:order|buy|sell|entry)\b/i.test(q)) {
+      orderType = 'STOP';
+    } else if (refPrice !== null && refPrice > 0) {
+      if (direction === 'LONG') {
+        orderType = triggerPrice > refPrice ? 'STOP' : 'LIMIT';
+      } else {
+        orderType = triggerPrice < refPrice ? 'STOP' : 'LIMIT';
+      }
+    } else {
+      orderType = 'STOP';
+    }
+  }
+
+  const sizeDesc = lots
+    ? `${lots} ${lots === 1 ? 'lot' : 'lots'}`
+    : margin
+    ? `$${margin.toLocaleString('en-US')} margin`
+    : '0.10 lots';
+  const entryDesc =
+    triggerPrice !== null ? ` when ${targetSymbol} reaches ${fmtPrice(triggerPrice, prec)}` : ' at market price';
+  const slDesc = stopLoss !== null ? `, stop loss at ${fmtPrice(stopLoss, prec)}` : '';
+  const tpDesc = takeProfit !== null ? `, and take profit at ${fmtPrice(takeProfit, prec)}` : '';
+
+  return {
+    action: 'navigate',
+    path: '/orders',
+    command: {
+      type: 'place_order',
+      symbol: targetSymbol,
+      direction,
+      order_type: orderType,
+      trigger_price: triggerPrice ?? undefined,
+      stop_loss: stopLoss,
+      take_profit: takeProfit,
+      lots: lots ?? (margin ? undefined : 0.1),
+      margin: margin ?? undefined,
+    },
+    reply: `Done! Placing a ${direction} ${orderType} order on ${targetLabel} for ${sizeDesc}${entryDesc}${slDesc}${tpDesc}.`,
+  };
+}
+
 async function evaluateSingleStep(
   rawText: string,
   ctx: WebsiteVoiceContext
@@ -406,7 +486,7 @@ async function evaluateSingleStep(
     return {
       action: 'answer',
       reply:
-        "I didn't catch that. Ask me about your trades, stats, account balance, chart price, or tell me which ReplayDesk section to open.",
+        "I didn't catch that. Ask me about your trades, stats, account balance, chart price, or tell me which TradingView 2.0 section to open.",
     };
   }
 
@@ -425,7 +505,13 @@ async function evaluateSingleStep(
 
   const q = trimmed.toLowerCase();
 
-  // 1. Strict guardrail against external websites / non-ReplayDesk general world queries
+  // 1. Check natural-language conditional/market order commands first
+  const orderCmd = parseTradeOrderCommand(trimmed, ctx);
+  if (orderCmd) {
+    return orderCmd;
+  }
+
+  // 2. Strict guardrail against external websites / non-TradingView 2.0 general world queries
   if (EXTERNAL_SITE_PATTERNS.test(q)) {
     return {
       action: 'answer',
@@ -437,7 +523,7 @@ async function evaluateSingleStep(
     return {
       action: 'answer',
       reply:
-        'ReplayDesk is configured for 11 markets: NAS100 (Nasdaq 100), XAU/USD, XAG/USD, USOIL, EUR/USD, GBP/USD, USD/JPY, USD/CHF, AUD/USD, NZD/USD, and USD/INR. Say "switch to Nasdaq" or "open Watchlist" to view them.',
+        'TradingView 2.0 is configured for 11 markets: NAS100 (Nasdaq 100), XAU/USD, XAG/USD, USOIL, EUR/USD, GBP/USD, USD/JPY, USD/CHF, AUD/USD, NZD/USD, and USD/INR. Say "switch to Nasdaq" or "open Watchlist" to view them.',
     };
   }
 
@@ -521,7 +607,7 @@ async function evaluateSingleStep(
     if (ctx.ask === null) {
       return {
         action: 'answer',
-        reply: `Market price is not loaded yet for ${ctx.symbol}. Ensure the ReplayDesk backend is running first.`,
+        reply: `Market price is not loaded yet for ${ctx.symbol}. Ensure the TradingView 2.0 backend is running first.`,
       };
     }
     return {
@@ -536,7 +622,7 @@ async function evaluateSingleStep(
     if (ctx.bid === null) {
       return {
         action: 'answer',
-        reply: `Market price is not loaded yet for ${ctx.symbol}. Ensure the ReplayDesk backend is running first.`,
+        reply: `Market price is not loaded yet for ${ctx.symbol}. Ensure the TradingView 2.0 backend is running first.`,
       };
     }
     return {
@@ -568,9 +654,9 @@ async function evaluateSingleStep(
     return { action: 'answer', reply: summary };
   }
 
-  // 7. Trades Taken / Active Positions Check ("is there any trades which have been taken?", "tell me my positions and which trade", "what is my profit or loss")
+  // 7. Trades Taken / Active Positions Check ("is there any trades which have been taken?", "have I taken any trades?", "do I have any open positions?")
   const isTradesOrPositionsQuery =
-    /\b(trades?\s+(which\s+)?(have\s+|has\s+)?been\s+taken|taken\s+any\s+trades?|any\s+trades?\s+taken|have\s+i\s+(taken|placed|made|executed)\s+any\s+trades?|did\s+i\s+take\s+any\s+trades?|any\s+(open\s+|active\s+)?(trades?|positions?)|open\s+positions?|current\s+positions?|my\s+positions?|my\s+trades?|which\s+trades?|which\s+positions?|what\s+(buy|sell|long|short)\s+positions?|buy\s+or\s+sell\s+positions?|am\s+i\s+in\s+a(ny)?\s+(trade|position)|what\s+(trade|position)s?\s+(am\s+i|do\s+i)|how\s+(is|are)\s+my\s+(trade|position)s?|current\s+p\s*&?\s*l|my\s+p\s*&?\s*l|my\s+profit\s+or\s+loss|profit\s+or\s+loss|trade\s+history)\b/i.test(
+    /\b(trades?\s+(which\s+)?(have\s+|has\s+)?been\s+taken|taken\s+any\s+trades?|any\s+trades?\s+taken|have\s+i\s+(taken|placed|made|executed)\s+any\s+trades?|did\s+i\s+take\s+any\s+trades?|any\s+(open\s+|active\s+)?(trades?|positions?)|open\s+positions?|current\s+positions?|my\s+positions?|my\s+trades?|am\s+i\s+in\s+a(ny)?\s+(trade|position)|what\s+(trade|position)s?\s+(am\s+i|do\s+i)|how\s+(is|are)\s+my\s+(trade|position)s?|trade\s+history)\b/i.test(
       q
     );
 
@@ -703,12 +789,40 @@ async function evaluateSingleStep(
     };
   }
 
-  if (/\b(settings?|starting\s+capital|reset\s+account|sign\s+in|log\s*in|account\s+settings?)\b/i.test(q)) {
+  // Google Sign-In / Sign-Up & Search Hero navigation
+  if (/\b(sign\s*up|create\s+(?:an?\s+)?account|register)\b/i.test(q)) {
+    return {
+      action: 'navigate',
+      path: '/auth',
+      command: { type: 'navigate_halo_subview', subView: 'auth', authMode: 'signup' },
+      reply: 'Opening Google Sign-Up for TradingView 2.0.',
+    };
+  }
+
+  if (/\b(sign\s*in|log\s*in|google\s+login|google\s+sign\s*in)\b/i.test(q)) {
+    return {
+      action: 'navigate',
+      path: '/auth',
+      command: { type: 'navigate_halo_subview', subView: 'auth', authMode: 'signin' },
+      reply: 'Opening Google Sign-In for TradingView 2.0.',
+    };
+  }
+
+  if (/\b(search(\s+bar|\s+page|\s+markets?)?|home(\s+page)?|thinking\s+mode)\b/i.test(q) && (hasNavVerb || /^(search|home)$/i.test(q))) {
+    return {
+      action: 'navigate',
+      path: '/search',
+      command: { type: 'navigate_halo_subview', subView: 'search' },
+      reply: 'Opening the TradingView 2.0 market search.',
+    };
+  }
+
+  if (/\b(settings?|starting\s+capital|reset\s+account|account\s+settings?)\b/i.test(q)) {
     return {
       action: 'navigate',
       path: '/settings',
       command: { type: 'open_settings' },
-      reply: 'Opening Account & Simulator Settings where you can sign in or configure starting capital.',
+      reply: 'Opening Account & Simulator Settings on TradingView 2.0.',
     };
   }
 
@@ -777,128 +891,52 @@ async function evaluateSingleStep(
     };
   }
 
-  // Live / Scoped / Ordinal trading news
-  // Handles: "news for EUR/USD", "gold news", "only forex news", "give me the 7th news", "8th news", "today's news"
-  const ordinal = parseNewsOrdinal(q);
-  const newsCat = matchNewsCategory(q);
-  const isNewsIntent =
-    ordinal !== null ||
-    /\b(news|headlines?|updates?\s+on\s+(?:the\s+)?market|what'?s\s+happening\s+in\s+(?:the\s+)?market)\b/i.test(q);
-
-  if (isNewsIntent) {
+  // Live / Today's trading news ("open news", "latest news", "gold news", "today's news")
+  if (/\b(news|headlines?|updates?\s+on\s+(?:the\s+)?market|what'?s\s+happening\s+in\s+(?:the\s+)?market)\b/i.test(q)) {
     const matchedSym = matchInstrument(q);
     const items = ctx.liveNews ?? [];
+    const wantToday = /\btoday('?s)?\b/i.test(q);
+    const todayPool = wantToday ? items.filter((n) => n.is_today) : items;
+    const basePool = todayPool.length > 0 ? todayPool : items;
+    const scoped = matchedSym
+      ? basePool.filter((n) => (n.symbol || '').toUpperCase() === matchedSym.symbol)
+      : basePool;
+    const pick = scoped.length > 0 ? scoped : basePool;
 
-    // Apply STRICT filtering — NEVER dump unrelated headlines when user asks for a specific symbol or category!
-    let scoped = items;
-    let targetCategory: NewsCategory = 'All';
-    let targetQuery = '';
-
-    if (newsCat === 'Today') {
-      targetCategory = 'Today';
-      scoped = scoped.filter((n) => n.is_today);
-    } else if (newsCat) {
-      targetCategory = newsCat;
-      scoped = scoped.filter((n) => n.category.toLowerCase() === newsCat.toLowerCase());
-    }
-
-    if (matchedSym) {
-      targetQuery = matchedSym.symbol;
-      const symUp = matchedSym.symbol.toUpperCase();
-      const shortTerm = matchedSym.symbol.replace('/', '').toLowerCase();
-      const wordHint =
-        symUp === 'XAU/USD' ? 'gold' :
-        symUp === 'XAG/USD' ? 'silver' :
-        symUp === 'USOIL' ? 'oil' :
-        symUp === 'NAS100' ? 'nasdaq' :
-        symUp.split('/')[0].toLowerCase();
-      scoped = scoped.filter((n) => {
-        const hay = `${n.symbol || ''} ${n.title} ${n.summary}`.toLowerCase();
-        return (n.symbol || '').toUpperCase() === symUp || hay.includes(shortTerm) || hay.includes(wordHint);
-      });
-    }
-
-    const filterCmd: VoiceWebsiteCommand = {
-      type: 'filter_news',
-      category: targetCategory,
-      query: targetQuery,
-    };
-
-    // Case A: User asked for a specific headline by number ("7th news", "8th news", "first headline", "last news")
-    if (ordinal !== null) {
-      const list = scoped;
-      if (list.length === 0) {
-        const scopeLabel = matchedSym ? matchedSym.label : targetCategory !== 'All' ? targetCategory : 'market';
-        return {
-          action: 'navigate',
-          path: '/news',
-          command: filterCmd,
-          reply: `There are no ${scopeLabel} news headlines available right now.`,
-        };
-      }
-      const idx = ordinal === 'last' ? list.length - 1 : ordinal - 1;
-      if (idx < 0 || idx >= list.length) {
-        return {
-          action: 'navigate',
-          path: '/news',
-          command: filterCmd,
-          reply: `There are only ${list.length} headlines loaded right now, so there is no headline number ${ordinal}.`,
-        };
-      }
-      const item = list[idx];
-      const summaryBit = item.summary ? ` ${item.summary}` : '';
+    if (hasNavVerb && !matchedSym && !/\b(latest|today|what|tell|read)\b/i.test(q)) {
       return {
         action: 'navigate',
         path: '/news',
-        command: filterCmd,
-        reply: `Headline number ${idx + 1} from ${item.source}: ${item.title}.${summaryBit}`,
+        command: { type: 'navigate_view', view: 'news' },
+        reply: pick.length > 0
+          ? `Opening Market News. Top headline right now: ${pick[0].title}.`
+          : 'Opening Market News.',
       };
     }
-
-    // Case B: User asked for a specific symbol or category with zero matching items — be honest!
-    if (scoped.length === 0) {
-      if (matchedSym) {
-        return {
-          action: 'navigate',
-          path: '/news',
-          command: filterCmd,
-          reply: `Opening Market News filtered to ${matchedSym.label}. There are no ${matchedSym.label} headlines in the feed right now.`,
-        };
-      }
-      if (targetCategory !== 'All') {
-        return {
-          action: 'navigate',
-          path: '/news',
-          command: filterCmd,
-          reply: `Opening ${targetCategory} news. There are no ${targetCategory} headlines in the feed right now.`,
-        };
-      }
+    if (pick.length === 0) {
       return {
         action: 'navigate',
         path: '/news',
-        command: filterCmd,
+        command: { type: 'navigate_view', view: 'news' },
         reply: 'Opening Market News. Headlines are still loading from the feeds.',
       };
     }
-
-    // Case C: Return ONLY the matching scoped headlines (strictly no unrelated stuff)
-    const top = scoped.slice(0, 3).map((n) => n.title).join('. ');
-    const lead = matchedSym
-      ? `Opening ${matchedSym.label} news only. `
-      : targetCategory === 'Today'
-      ? "Opening today's market news. "
-      : targetCategory !== 'All'
-      ? `Opening ${targetCategory} news only. `
-      : 'Opening Market News. ';
+    const top = pick.slice(0, 3).map((n) => n.title).join('. ');
+    const lead =
+      matchedSym && scoped.length > 0
+        ? `Here are the latest ${matchedSym.label} headlines. `
+        : wantToday && todayPool.length > 0
+        ? "Here is today's market news. "
+        : 'Here are the latest trading headlines. ';
     return {
       action: 'navigate',
       path: '/news',
-      command: filterCmd,
+      command: { type: 'navigate_view', view: 'news' },
       reply: `${lead}${top}.`,
     };
   }
 
-  // Live market overview / top gainers / losers / movers across all 10 ReplayDesk markets
+  // Live market overview / top gainers / losers / movers across all 10 TradingView 2.0 markets
   if (
     /\b(top\s+gainers?|biggest\s+movers?|top\s+movers?|market\s+movers?|live\s+markets?|market\s+overview|market\s+summary|which\s+market\s+is\s+(up|down|moving|best|worst)|best\s+performing|worst\s+performing|live\s+prices?|all\s+prices?)\b/i.test(
       q
@@ -919,7 +957,7 @@ async function evaluateSingleStep(
     const upCount = tickers.filter((t) => t.change_pct >= 0).length;
     return {
       action: 'answer',
-      reply: `Across ${tickers.length} live ReplayDesk markets, ${upCount} are up and ${tickers.length - upCount} are down. The top gainer is ${best.symbol} at ${fmtPrice(best.price, best.price_precision)} (${best.change_pct >= 0 ? '+' : ''}${best.change_pct.toFixed(2)}%), and the weakest is ${worst.symbol} at ${fmtPrice(worst.price, worst.price_precision)} (${worst.change_pct >= 0 ? '+' : ''}${worst.change_pct.toFixed(2)}%).`,
+      reply: `Across ${tickers.length} live TradingView 2.0 markets, ${upCount} are up and ${tickers.length - upCount} are down. The top gainer is ${best.symbol} at ${fmtPrice(best.price, best.price_precision)} (${best.change_pct >= 0 ? '+' : ''}${best.change_pct.toFixed(2)}%), and the weakest is ${worst.symbol} at ${fmtPrice(worst.price, worst.price_precision)} (${worst.change_pct >= 0 ? '+' : ''}${worst.change_pct.toFixed(2)}%).`,
     };
   }
 
@@ -931,7 +969,7 @@ async function evaluateSingleStep(
     const mode = ctx.liveMode ? 'Live Chart mode' : ctx.replayActive ? 'Bar Replay mode' : 'Chart mode';
     return {
       action: 'answer',
-      reply: `Here is your ReplayDesk overview. You are on ${ctx.activeView} viewing ${ctx.symbol} (${ctx.timeframe}) in ${mode}. Account balance is ${bal}, equity is ${eq}, with ${ctx.positions.length} open positions, ${ctx.pendingOrders.length} pending orders, ${ctx.trades.length} closed trades, ${ctx.sessionsCount} saved sessions, ${ctx.notesCount} journal notes, and ${ctx.unreadAlertsCount} unread alerts.`,
+      reply: `Here is your TradingView 2.0 overview. You are on ${ctx.activeView} viewing ${ctx.symbol} (${ctx.timeframe}) in ${mode}. Account balance is ${bal}, equity is ${eq}, with ${ctx.positions.length} open positions, ${ctx.pendingOrders.length} pending orders, ${ctx.trades.length} closed trades, ${ctx.sessionsCount} saved sessions, ${ctx.notesCount} journal notes, and ${ctx.unreadAlertsCount} unread alerts.`,
     };
   }
 
@@ -946,7 +984,7 @@ async function evaluateSingleStep(
     }
     return {
       action: 'answer',
-      reply: `ReplayDesk supports closed-bar price, RSI, EMA/SMA crossover, MACD, and Bollinger Band alerts during Bar Replay and Live mode. You currently have ${ctx.unreadAlertsCount} unread alert ${ctx.unreadAlertsCount === 1 ? 'notification' : 'notifications'}. Say "open alerts" to manage them.`,
+      reply: `TradingView 2.0 supports closed-bar price, RSI, EMA/SMA crossover, MACD, and Bollinger Band alerts during Bar Replay and Live mode. You currently have ${ctx.unreadAlertsCount} unread alert ${ctx.unreadAlertsCount === 1 ? 'notification' : 'notifications'}. Say "open alerts" to manage them.`,
     };
   }
 
@@ -1123,7 +1161,7 @@ async function evaluateSingleStep(
     return {
       action: 'answer',
       reply:
-        'ReplayDesk supports 21 zero-lookahead indicators: SMA, EMA, WMA, VWAP, Bollinger Bands, RSI, MACD, Stochastic, Stoch RSI, ATR, ADX, CCI, ROC, Momentum, OBV, Volume, Parabolic SAR, Ichimoku, Fibonacci, Donchian, and Supertrend.',
+        'TradingView 2.0 supports 21 zero-lookahead indicators: SMA, EMA, WMA, VWAP, Bollinger Bands, RSI, MACD, Stochastic, Stoch RSI, ATR, ADX, CCI, ROC, Momentum, OBV, Volume, Parabolic SAR, Ichimoku, Fibonacci, Donchian, and Supertrend.',
     };
   }
 
@@ -1285,7 +1323,7 @@ async function evaluateSingleStep(
     };
   }
 
-  // 16. Active Chart / Workspace Status & ReplayDesk Website Knowledge Q&A
+  // 16. Active Chart / Workspace Status & TradingView 2.0 Website Knowledge Q&A
   if (/\b(what\s+(symbol|instrument|market|pair)|what\s+timeframe|what\s+mode|where\s+am\s+i|current\s+chart)\b/i.test(q)) {
     const mode = ctx.liveMode ? 'Live Chart mode' : ctx.replayActive ? 'Bar Replay mode' : 'Historical Chart mode';
     const px = ctx.currentPrice !== null ? ` at ${fmtPrice(ctx.currentPrice, ctx.precision)}` : '';
@@ -1302,7 +1340,7 @@ async function evaluateSingleStep(
         : 'XAU/USD, XAG/USD, USOIL, EUR/USD, GBP/USD, USD/JPY, USD/CHF, AUD/USD, NZD/USD, and USD/INR';
     return {
       action: 'answer',
-      reply: `ReplayDesk includes ${ctx.instruments.length || 10} markets: ${list}. Say "switch to Gold" or "open Watchlist" to explore them.`,
+      reply: `TradingView 2.0 includes ${ctx.instruments.length || 10} markets: ${list}. Say "switch to Gold" or "open Watchlist" to explore them.`,
     };
   }
 
@@ -1310,15 +1348,15 @@ async function evaluateSingleStep(
     return {
       action: 'answer',
       reply:
-        'ReplayDesk keyboard shortcuts: Shift + Down toggles Play or Pause, Shift + Right steps forward one bar, Shift + Left steps backward, Home restarts Bar Replay, and Escape exits the active drawing tool or closes open drawers.',
+        'TradingView 2.0 keyboard shortcuts: Shift + Down toggles Play or Pause, Shift + Right steps forward one bar, Shift + Left steps backward, Home restarts Bar Replay, and Escape exits the active drawing tool or closes open drawers.',
     };
   }
 
-  if (/\b(how\s+does\s+(bar\s+)?replay\s+work|what\s+is\s+(bar\s+)?replay|what\s+is\s+replaydesk)\b/i.test(q)) {
+  if (/\b(how\s+does\s+(bar\s+)?replay\s+work|what\s+is\s+(bar\s+)?replay|what\s+is\s+TradingView 2.0)\b/i.test(q)) {
     return {
       action: 'answer',
       reply:
-        'ReplayDesk is a zero-lookahead Bar Replay and leveraged paper-trading simulator. Pick any historical candle to hide future bars, step forward bar by bar, place simulated market or pending orders with stop-loss and take-profit, and review your stats in the Journal, Analytics, Calendar, and Strategy Backtester.',
+        'TradingView 2.0 is a zero-lookahead Bar Replay and leveraged paper-trading simulator. Pick any historical candle to hide future bars, step forward bar by bar, place simulated market or pending orders with stop-loss and take-profit, and review your stats in the Journal, Analytics, Calendar, and Strategy Backtester.',
     };
   }
 
@@ -1326,11 +1364,11 @@ async function evaluateSingleStep(
     return {
       action: 'answer',
       reply:
-        `Hi! Say "${WAKE_WORD_DISPLAY}" anytime to summon me. Ask if any trades have been taken, say "check my stats" or "open my journal", ask for your account balance or chart price, switch instruments or timeframes, add indicators, or navigate anywhere on ReplayDesk.`,
+        `Hi! Say "${WAKE_WORD_DISPLAY}" anytime to summon me. Ask if any trades have been taken, say "check my stats" or "open my journal", ask for your account balance or chart price, switch instruments or timeframes, add indicators, or navigate anywhere on TradingView 2.0.`,
     };
   }
 
-  // 17. Strict Website-Only Fallback for anything outside ReplayDesk
+  // 17. Strict Website-Only Fallback for anything outside TradingView 2.0
   return {
     action: 'answer',
     reply: WEBSITE_ONLY_REFUSAL,
@@ -1436,6 +1474,10 @@ export async function evaluateWebsiteVoiceQuery(
   const body = wake.matched ? wake.remainder : trimmed;
   if (!body) return evaluateSingleStep(trimmed, ctx);
 
+  // Run full trade order parsing before splitting on "and"/commas so SL/TP stay attached
+  const directOrder = parseTradeOrderCommand(body, ctx);
+  if (directOrder) return directOrder;
+
   const steps = splitIntoSteps(body);
   if (steps.length <= 1) {
     return evaluateSingleStep(steps[0] ?? body, ctx);
@@ -1460,7 +1502,7 @@ export async function evaluateWebsiteVoiceQuery(
     spoken.push(`${lead}${lowerFirst(d.result.reply)}`);
   });
   for (const s of skipped) {
-    spoken.push(`I skipped "${s}" because I can only help with things inside ReplayDesk.`);
+    spoken.push(`I skipped "${s}" because I can only help with things inside TradingView 2.0.`);
   }
 
   const lastPath = [...done].reverse().find((d) => d.result.path)?.result.path;

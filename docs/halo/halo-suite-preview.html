@@ -1,0 +1,908 @@
+<!DOCTYPE html>
+<html lang="en" class="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>TradingView 2.0 — Search, Sign up & Settings</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <script src="https://cdn.tailwindcss.com/3.4.17"></script>
+  <script src="https://unpkg.com/lucide@0.460.0/dist/umd/lucide.min.js"></script>
+  <style>
+    * { box-sizing: border-box; }
+    html, body {
+      margin: 0;
+      padding: 0;
+      min-height: 100%;
+      background: #070708;
+      color: #f4f4f5;
+      font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+      -webkit-font-smoothing: antialiased;
+      overflow-x: hidden;
+    }
+    .surface-card {
+      background: #111113;
+      border: 1px solid #232327;
+    }
+    .dark-input {
+      background: #161619;
+      border: 1px solid #2b2b30;
+      color: #f4f4f5;
+      transition: border-color 0.15s ease, box-shadow 0.15s ease;
+    }
+    .dark-input:focus {
+      outline: none;
+      border-color: #52525b;
+      box-shadow: 0 0 0 2px rgba(255,255,255,0.06);
+    }
+    ::-webkit-scrollbar { width: 7px; height: 7px; }
+    ::-webkit-scrollbar-track { background: #070708; }
+    ::-webkit-scrollbar-thumb { background: #27272a; border-radius: 999px; }
+  </style>
+</head>
+<body class="min-h-screen bg-[#070708] text-zinc-100 flex flex-col">
+
+  <!-- Unified Halo Top Navigation -->
+  <header id="topHeader" class="fixed top-0 left-0 right-0 z-40 px-5 sm:px-8 py-4 flex items-center justify-between gap-4 transition-colors duration-200">
+    <div class="flex items-center gap-6 sm:gap-8">
+      <button type="button" id="brandBtn" class="text-[17px] font-semibold tracking-tight text-white hover:opacity-90 transition">TradingView 2.0</button>
+      <nav class="flex items-center gap-1.5 sm:gap-2" aria-label="Main navigation">
+        <button type="button" data-view="search" class="top-nav-btn px-3 py-1.5 rounded-full text-[13px] font-medium transition">Search</button>
+        <button type="button" data-view="settings" class="top-nav-btn px-3 py-1.5 rounded-full text-[13px] font-medium transition">Settings</button>
+        <button type="button" data-view="auth" class="top-nav-btn px-3 py-1.5 rounded-full text-[13px] font-medium transition">Sign up</button>
+      </nav>
+    </div>
+    <div class="flex items-center gap-2.5 sm:gap-3">
+      <button type="button" id="headerSignInBtn" class="text-[13px] font-medium text-zinc-300 hover:text-white px-2.5 py-1.5 transition hidden sm:inline-block">Sign in</button>
+      <button type="button" id="headerSignUpBtn" class="px-4 py-1.5 rounded-full bg-white text-zinc-950 text-[13px] font-semibold hover:bg-zinc-200 transition shadow-sm">Get started</button>
+      <button type="button" id="expandFocusBtn" title="Toggle focus mode" aria-label="Toggle focus mode" class="w-8 h-8 rounded-full bg-white/10 hover:bg-white/15 border border-white/10 text-zinc-200 flex items-center justify-center transition backdrop-blur-md">
+        <i data-lucide="maximize-2" class="w-3.5 h-3.5"></i>
+      </button>
+    </div>
+  </header>
+
+  <!-- ======================================================================= -->
+  <!-- VIEW 1: HALO SEARCH / CREATING HERO                                     -->
+  <!-- ======================================================================= -->
+  <main id="view-search" class="relative flex-1 min-h-screen w-full bg-[#070708] overflow-hidden flex flex-col justify-center select-none">
+    <canvas id="haloCanvas" class="absolute inset-0 w-full h-full pointer-events-none"></canvas>
+    <div class="absolute inset-0 pointer-events-none" style="background: radial-gradient(ellipse 42% 34% at 50% 48%, rgba(7,7,8,0.78) 0%, rgba(7,7,8,0.34) 56%, rgba(7,7,8,0) 100%);"></div>
+
+    <section class="relative z-10 flex flex-col items-center justify-center px-4 text-center pt-10">
+      <h1 class="text-4xl sm:text-6xl md:text-[64px] font-medium tracking-[-0.03em] leading-[1.06] text-white max-w-2xl">
+        What should we<br/>make today?
+      </h1>
+
+      <p class="mt-5 text-[14px] sm:text-[15px] leading-relaxed text-zinc-300/90 max-w-md font-normal">
+        Describe the work once. Your agent plans it, builds it and<br class="hidden sm:inline"/> talks you through every step.
+      </p>
+
+      <form id="haloPromptForm" class="mt-8 w-full max-w-[460px]">
+        <div class="flex items-center gap-2 pl-5 pr-2 py-2 rounded-2xl bg-[#27272a]/85 border border-white/10 backdrop-blur-xl shadow-[0_12px_40px_rgba(0,0,0,0.65)] focus-within:border-white/25 transition">
+          <input id="haloPromptInput" type="text" placeholder="Plan a launch for Friday..." autocomplete="off" class="flex-1 bg-transparent text-[14px] text-white placeholder-zinc-400 focus:outline-none py-1.5" />
+          <button type="submit" id="haloActionBtn" title="Stop or send" aria-label="Stop or send" class="w-9 h-9 rounded-full bg-white text-zinc-950 hover:bg-zinc-200 flex items-center justify-center shrink-0 transition shadow">
+            <span id="haloActionStop" class="w-2.5 h-2.5 rounded-[2px] bg-zinc-950 block"></span>
+            <i id="haloActionSend" data-lucide="arrow-up" class="w-4 h-4 hidden"></i>
+          </button>
+        </div>
+        <p id="haloLiveFeedback" class="mt-3 text-[12px] text-zinc-400 min-h-[18px] transition-opacity opacity-0"></p>
+      </form>
+    </section>
+  </main>
+
+  <!-- ======================================================================= -->
+  <!-- VIEW 2: SIGN UP / SIGN IN                                               -->
+  <!-- ======================================================================= -->
+  <main id="view-auth" class="hidden flex-1 min-h-screen w-full bg-[#070708] flex flex-col items-center justify-center px-4 pt-24 pb-12">
+    <div class="w-full max-w-[430px]">
+      <div class="surface-card rounded-[24px] p-7 sm:p-8 shadow-2xl">
+        <!-- Brand Mark & Heading -->
+        <div class="flex flex-col items-center text-center mb-6">
+          <div class="w-11 h-11 rounded-full bg-white text-black flex items-center justify-center mb-4 shadow">
+            <svg viewBox="0 0 24 24" class="w-6 h-6" fill="none">
+              <circle cx="12" cy="12" r="8" stroke="currentColor" stroke-width="2.2"/>
+              <path d="M12 4 A8 8 0 0 1 12 20 Z" fill="currentColor"/>
+            </svg>
+          </div>
+          <h2 id="authHeading" class="text-[22px] font-semibold tracking-tight text-white">Sign up for TradingView 2.0</h2>
+          <p id="authSubheading" class="text-[13.5px] text-zinc-400 mt-1.5">Start building with your agent in seconds.</p>
+        </div>
+
+        <!-- OAuth Buttons -->
+        <div class="grid grid-cols-2 gap-2.5 mb-5">
+          <button type="button" id="oauthGoogleBtn" class="flex items-center justify-center gap-2 py-2.5 px-3 rounded-full bg-[#161619] hover:bg-[#1e1e22] border border-[#2b2b30] text-[13px] font-medium text-zinc-100 transition">
+            <svg class="w-4 h-4" viewBox="0 0 24 24" fill="currentColor"><path d="M21.35 11.1h-9.18v2.92h5.27c-.23 1.24-.92 2.29-1.97 3l3.18 2.47c1.86-1.71 2.93-4.23 2.93-7.21 0-.69-.06-1.36-.23-1.18zM12.17 21c2.65 0 4.88-.88 6.5-2.38l-3.18-2.47c-.88.59-2 .94-3.32.94-2.55 0-4.72-1.72-5.49-4.04H3.4v2.54C5.01 18.79 8.33 21 12.17 21zM6.68 13.05c-.2-.59-.31-1.22-.31-1.87s.11-1.28.31-1.87V6.77H3.4A9.86 9.86 0 0 0 2.35 11.18c0 1.6.38 3.11 1.05 4.41l3.28-2.54zM12.17 5.27c1.44 0 2.74.5 3.76 1.47l2.82-2.82C17.04 2.34 14.82 1.36 12.17 1.36 8.33 1.36 5.01 3.57 3.4 6.77l3.28 2.54c.77-2.32 2.94-4.04 5.49-4.04z"/></svg>
+            Google
+          </button>
+          <button type="button" id="oauthGoogleBtn" class="flex items-center justify-center gap-2 py-2.5 px-3 rounded-full bg-[#161619] hover:bg-[#1e1e22] border border-[#2b2b30] text-[13px] font-medium text-zinc-100 transition">
+            <svg class="w-4 h-4" viewBox="0 0 24 24" fill="currentColor"><path d="M12 2C6.48 2 2 6.58 2 12.26c0 4.54 2.87 8.39 6.84 9.75.5.09.68-.22.68-.49 0-.24-.01-.88-.01-1.73-2.78.62-3.37-1.37-3.37-1.37-.45-1.18-1.11-1.49-1.11-1.49-.91-.64.07-.63.07-.63 1 .07 1.53 1.06 1.53 1.06.89 1.56 2.34 1.11 2.91.85.09-.66.35-1.11.63-1.37-2.22-.26-4.56-1.14-4.56-5.08 0-1.12.39-2.04 1.03-2.76-.1-.26-.45-1.3.1-2.71 0 0 .84-.28 2.75 1.05A9.38 9.38 0 0 1 12 6.84c.85 0 1.71.12 2.51.35 1.91-1.33 2.75-1.05 2.75-1.05.55 1.41.2 2.45.1 2.71.64.72 1.03 1.64 1.03 2.76 0 3.95-2.34 4.82-4.57 5.07.36.32.68.94.68 1.9 0 1.37-.01 2.47-.01 2.81 0 .27.18.59.69.49A10.02 10.02 0 0 0 22 12.26C22 6.58 17.52 2 12 2z"/></svg>
+            Google
+          </button>
+        </div>
+
+        <div class="relative flex items-center justify-center my-5">
+          <div class="w-full border-t border-[#232327]"></div>
+          <span class="px-3 text-[12px] text-zinc-500 bg-[#111113] shrink-0">or with email</span>
+          <div class="w-full border-t border-[#232327]"></div>
+        </div>
+
+        <!-- Auth Form -->
+        <form id="authForm" class="space-y-4">
+          <div id="authNameField">
+            <label for="authFullName" class="block text-[13px] font-medium text-zinc-200 mb-1.5">Full name</label>
+            <input id="authFullName" type="text" value="Maya Chen" placeholder="Maya Chen" class="dark-input w-full rounded-full px-4 py-2.5 text-[13.5px]" />
+          </div>
+
+          <div>
+            <label for="authEmail" class="block text-[13px] font-medium text-zinc-200 mb-1.5">Work email</label>
+            <input id="authEmail" type="email" value="maya@TradingView 2.0.co" placeholder="maya@TradingView 2.0.co" required class="dark-input w-full rounded-full px-4 py-2.5 text-[13.5px]" />
+          </div>
+
+          <div>
+            <div class="flex items-center justify-between mb-1.5">
+              <label for="authPassword" class="text-[13px] font-medium text-zinc-200">Password</label>
+              <button type="button" id="forgotPwdBtn" class="hidden text-[12px] text-zinc-400 hover:text-zinc-200 transition">Forgot password?</button>
+            </div>
+            <div class="relative">
+              <input id="authPassword" type="password" placeholder="Create a strong password" required class="dark-input w-full rounded-full pl-4 pr-10 py-2.5 text-[13.5px]" />
+              <button type="button" id="togglePwdBtn" aria-label="Toggle password visibility" class="absolute right-3.5 top-1/2 -translate-y-1/2 text-zinc-400 hover:text-zinc-200 transition">
+                <i data-lucide="eye" class="w-4 h-4"></i>
+              </button>
+            </div>
+          </div>
+
+          <label class="flex items-center gap-2.5 cursor-pointer select-none pt-0.5">
+            <input id="authRemember" type="checkbox" checked class="w-4 h-4 rounded accent-white bg-zinc-900 border-zinc-700" />
+            <span id="authRememberLabel" class="text-[13px] text-zinc-400">Keep me signed in for 30 days</span>
+          </label>
+
+          <button type="submit" id="authSubmitBtn" class="w-full py-2.5 px-4 rounded-full bg-white text-zinc-950 font-semibold text-[14px] hover:bg-zinc-200 transition shadow mt-1">
+            Create account
+          </button>
+        </form>
+      </div>
+
+      <!-- Footer Toggle -->
+      <div class="text-center mt-5 space-y-2.5">
+        <p class="text-[13px] text-zinc-400">
+          <span id="authSwitchPrompt">Already have an account?</span>
+          <button type="button" id="authSwitchBtn" class="text-white font-semibold hover:underline ml-1">Sign in</button>
+        </p>
+        <p class="text-[11.5px] text-zinc-500">
+          Protected by single sign-on and 2FA. Read our
+          <button type="button" class="legal-link underline hover:text-zinc-300">Terms</button> and
+          <button type="button" class="legal-link underline hover:text-zinc-300">Privacy Policy</button>.
+        </p>
+      </div>
+    </div>
+  </main>
+
+  <!-- ======================================================================= -->
+  <!-- VIEW 3: SETTINGS (PROFILE + SUBTABS + DANGER ZONE)                      -->
+  <!-- ======================================================================= -->
+  <main id="view-settings" class="hidden flex-1 min-h-screen w-full bg-[#070708] pt-24 pb-16 px-5 sm:px-8">
+    <div class="max-w-5xl mx-auto">
+      <div class="mb-7">
+        <h2 class="text-[26px] font-semibold tracking-tight text-white">Settings</h2>
+        <p class="text-[13.5px] text-zinc-400 mt-1">Manage your profile, notifications and account preferences.</p>
+      </div>
+
+      <div class="grid grid-cols-1 md:grid-cols-[210px_1fr] gap-7 items-start">
+        <!-- Left Settings Sidebar -->
+        <nav class="flex md:flex-col gap-1 overflow-x-auto pb-1 md:pb-0" aria-label="Settings sections">
+          <button type="button" data-stab="profile" class="stab-btn flex items-center gap-2.5 px-3.5 py-2 rounded-full text-[13.5px] font-medium whitespace-nowrap transition">
+            <i data-lucide="user" class="w-4 h-4 shrink-0"></i> Profile
+          </button>
+          <button type="button" data-stab="notifications" class="stab-btn flex items-center gap-2.5 px-3.5 py-2 rounded-full text-[13.5px] font-medium whitespace-nowrap transition">
+            <i data-lucide="bell" class="w-4 h-4 shrink-0"></i> Notifications
+          </button>
+          <button type="button" data-stab="security" class="stab-btn flex items-center gap-2.5 px-3.5 py-2 rounded-full text-[13.5px] font-medium whitespace-nowrap transition">
+            <i data-lucide="key-round" class="w-4 h-4 shrink-0"></i> Security
+          </button>
+          <button type="button" data-stab="appearance" class="stab-btn flex items-center gap-2.5 px-3.5 py-2 rounded-full text-[13.5px] font-medium whitespace-nowrap transition">
+            <i data-lucide="palette" class="w-4 h-4 shrink-0"></i> Appearance
+          </button>
+          <button type="button" data-stab="billing" class="stab-btn flex items-center gap-2.5 px-3.5 py-2 rounded-full text-[13.5px] font-medium whitespace-nowrap transition">
+            <i data-lucide="credit-card" class="w-4 h-4 shrink-0"></i> Billing
+          </button>
+          <button type="button" data-stab="integrations" class="stab-btn flex items-center gap-2.5 px-3.5 py-2 rounded-full text-[13.5px] font-medium whitespace-nowrap transition">
+            <i data-lucide="plug" class="w-4 h-4 shrink-0"></i> Integrations
+          </button>
+          <button type="button" data-stab="danger" class="stab-btn flex items-center gap-2.5 px-3.5 py-2 rounded-full text-[13.5px] font-medium whitespace-nowrap text-red-400 hover:bg-red-500/10 transition">
+            <i data-lucide="shield-alert" class="w-4 h-4 shrink-0"></i> Danger zone
+          </button>
+        </nav>
+
+        <!-- Right Settings Content -->
+        <div class="space-y-6">
+          <!-- PROFILE PANEL -->
+          <div id="stab-profile" class="stab-panel space-y-6">
+            <form id="profileForm" class="surface-card rounded-[20px] p-6 sm:p-7 space-y-6">
+              <div>
+                <h3 class="text-[16px] font-semibold text-white">Profile</h3>
+                <p class="text-[13px] text-zinc-400 mt-0.5">How you appear to teammates across the TradingView 2.0 workspace.</p>
+              </div>
+
+              <!-- Avatar Row -->
+              <div class="flex flex-wrap items-center gap-4">
+                <div id="profileAvatar" class="w-16 h-16 rounded-full bg-white text-zinc-950 font-semibold text-xl flex items-center justify-center overflow-hidden shrink-0">MC</div>
+                <div>
+                  <div class="flex items-center gap-3">
+                    <label for="avatarUploadInput" class="cursor-pointer inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-[#18181b] hover:bg-[#232327] border border-[#2d2d32] text-[13px] font-medium text-white transition">
+                      <i data-lucide="upload" class="w-3.5 h-3.5"></i> Upload photo
+                    </label>
+                    <input id="avatarUploadInput" type="file" accept="image/*" class="hidden" />
+                    <button type="button" id="removeAvatarBtn" class="text-[13px] text-zinc-400 hover:text-zinc-200 transition">Remove</button>
+                  </div>
+                  <p class="text-[12px] text-zinc-500 mt-1.5">Square JPG, PNG or GIF, at least 256×256 px. 2 MB max.</p>
+                </div>
+              </div>
+
+              <!-- First / Last Name -->
+              <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div>
+                  <label for="profFirstName" class="block text-[13px] font-medium text-zinc-200 mb-1.5">First name</label>
+                  <input id="profFirstName" type="text" value="Maya" class="dark-input w-full rounded-full px-4 py-2.5 text-[13.5px]" />
+                </div>
+                <div>
+                  <label for="profLastName" class="block text-[13px] font-medium text-zinc-200 mb-1.5">Last name</label>
+                  <input id="profLastName" type="text" value="Chen" class="dark-input w-full rounded-full px-4 py-2.5 text-[13.5px]" />
+                </div>
+              </div>
+
+              <!-- Email -->
+              <div>
+                <div class="flex items-center gap-2 mb-1.5">
+                  <label for="profEmail" class="text-[13px] font-medium text-zinc-200">Email</label>
+                  <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-400 text-[11px] font-medium">
+                    <i data-lucide="check" class="w-3 h-3"></i> Verified
+                  </span>
+                </div>
+                <input id="profEmail" type="email" value="maya@TradingView 2.0.co" class="dark-input w-full rounded-full px-4 py-2.5 text-[13.5px]" />
+                <p class="text-[12px] text-zinc-500 mt-1.5">Changing your email sends a confirmation link to the new address.</p>
+              </div>
+
+              <!-- Username & Time zone -->
+              <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div>
+                  <label for="profUsername" class="block text-[13px] font-medium text-zinc-200 mb-1.5">Username</label>
+                  <div class="dark-input flex items-center rounded-full px-4 py-2.5 text-[13.5px]">
+                    <span class="text-zinc-500 select-none mr-1">tradingview2.app/</span>
+                    <input id="profUsername" type="text" value="maya" class="bg-transparent flex-1 text-white focus:outline-none" />
+                  </div>
+                </div>
+                <div>
+                  <label for="profTimezone" class="block text-[13px] font-medium text-zinc-200 mb-1.5">Time zone</label>
+                  <select id="profTimezone" class="dark-input w-full rounded-full px-4 py-2.5 text-[13.5px] bg-[#161619]">
+                    <option value="Berlin (UTC+01:00)" selected>Berlin (UTC+01:00)</option>
+                    <option value="Bengaluru (UTC+05:30)">Bengaluru (UTC+05:30)</option>
+                    <option value="London (UTC+00:00)">London (UTC+00:00)</option>
+                    <option value="New York (UTC-05:00)">New York (UTC-05:00)</option>
+                    <option value="San Francisco (UTC-08:00)">San Francisco (UTC-08:00)</option>
+                  </select>
+                </div>
+              </div>
+
+              <!-- Bio -->
+              <div>
+                <label for="profBio" class="block text-[13px] font-medium text-zinc-200 mb-1.5">Bio</label>
+                <textarea id="profBio" rows="3" maxlength="240" class="dark-input w-full rounded-2xl px-4 py-3 text-[13.5px] leading-relaxed resize-y">Head of Finance Ops at TradingView 2.0. I care about clean ledgers, honest forecasts and fast month-end closes.</textarea>
+                <div class="flex items-center justify-between text-[12px] text-zinc-500 mt-1.5">
+                  <span>Shown on your profile and in mentions.</span>
+                  <span id="bioCounter">105/240</span>
+                </div>
+              </div>
+
+              <div class="flex justify-end pt-1">
+                <button type="submit" class="px-5 py-2 rounded-full bg-white text-zinc-950 text-[13px] font-semibold hover:bg-zinc-200 transition">Save changes</button>
+              </div>
+            </form>
+
+            <!-- DANGER ZONE CARD (visible below Profile just like screenshots) -->
+            <div id="dangerZoneCard" class="rounded-[20px] p-6 sm:p-7 bg-[#111113] border border-red-900/70 space-y-5">
+              <div>
+                <h3 class="text-[16px] font-semibold text-red-400">Danger zone</h3>
+                <p class="text-[13px] text-zinc-400 mt-0.5">These actions are permanent and can't be undone.</p>
+              </div>
+
+              <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pt-1">
+                <div>
+                  <p class="text-[14px] font-medium text-white">Export account data</p>
+                  <p class="text-[13px] text-zinc-400 mt-0.5">Download your profile, comments and activity as JSON.</p>
+                </div>
+                <button type="button" id="exportDataBtn" class="px-4 py-2 rounded-full bg-[#18181b] hover:bg-[#232327] border border-[#2d2d32] text-[13px] font-medium text-white shrink-0 transition">Request export</button>
+              </div>
+
+              <div class="border-t border-[#232327]"></div>
+
+              <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                <div>
+                  <p class="text-[14px] font-medium text-white">Delete account</p>
+                  <p class="text-[13px] text-zinc-400 mt-0.5">Removes your profile and signs you out of every device. Workspace data you created stays with TradingView 2.0.</p>
+                </div>
+                <button type="button" id="deleteAccountBtn" class="px-4 py-2 rounded-full bg-[#ef4444] hover:bg-[#dc2626] text-[13px] font-semibold text-white shrink-0 transition">Delete account</button>
+              </div>
+            </div>
+          </div>
+
+          <!-- NOTIFICATIONS PANEL -->
+          <div id="stab-notifications" class="stab-panel hidden surface-card rounded-[20px] p-6 sm:p-7 space-y-5">
+            <div>
+              <h3 class="text-[16px] font-semibold text-white">Notifications</h3>
+              <p class="text-[13px] text-zinc-400 mt-0.5">Choose when TradingView 2.0 alerts you about agent runs and workspace updates.</p>
+            </div>
+            <div class="space-y-4">
+              <label class="flex items-center justify-between gap-4 cursor-pointer">
+                <div>
+                  <p class="text-[14px] font-medium text-white">Agent run completions</p>
+                  <p class="text-[12.5px] text-zinc-400">Notify when a scheduled or long-running build finishes.</p>
+                </div>
+                <input type="checkbox" checked class="w-4 h-4 accent-white" />
+              </label>
+              <label class="flex items-center justify-between gap-4 cursor-pointer">
+                <div>
+                  <p class="text-[14px] font-medium text-white">Weekly digest</p>
+                  <p class="text-[12.5px] text-zinc-400">Summary of agent outputs and team activity every Monday.</p>
+                </div>
+                <input type="checkbox" checked class="w-4 h-4 accent-white" />
+              </label>
+              <label class="flex items-center justify-between gap-4 cursor-pointer">
+                <div>
+                  <p class="text-[14px] font-medium text-white">Security alerts</p>
+                  <p class="text-[12.5px] text-zinc-400">Email alerts for new device sign-ins and API token changes.</p>
+                </div>
+                <input type="checkbox" checked class="w-4 h-4 accent-white" />
+              </label>
+            </div>
+          </div>
+
+          <!-- SECURITY PANEL -->
+          <div id="stab-security" class="stab-panel hidden surface-card rounded-[20px] p-6 sm:p-7 space-y-5">
+            <div>
+              <h3 class="text-[16px] font-semibold text-white">Security</h3>
+              <p class="text-[13px] text-zinc-400 mt-0.5">Manage two-factor authentication and active sessions.</p>
+            </div>
+            <div class="flex items-center justify-between gap-4 py-3 border-b border-[#232327]">
+              <div>
+                <p class="text-[14px] font-medium text-white">Two-factor authentication (2FA)</p>
+                <p class="text-[12.5px] text-zinc-400">Authenticator app is active on your account.</p>
+              </div>
+              <span class="px-2.5 py-1 rounded-full bg-emerald-500/15 text-emerald-400 text-[12px] font-medium">Enabled</span>
+            </div>
+            <div class="flex items-center justify-between gap-4">
+              <div>
+                <p class="text-[14px] font-medium text-white">Active sessions</p>
+                <p class="text-[12.5px] text-zinc-400">1 active session — Current browser</p>
+              </div>
+              <button type="button" id="signOutAllBtn" class="px-4 py-1.5 rounded-full bg-[#18181b] hover:bg-[#232327] border border-[#2d2d32] text-[13px] text-white transition">Sign out other devices</button>
+            </div>
+          </div>
+
+          <!-- APPEARANCE PANEL -->
+          <div id="stab-appearance" class="stab-panel hidden surface-card rounded-[20px] p-6 sm:p-7 space-y-5">
+            <div>
+              <h3 class="text-[16px] font-semibold text-white">Appearance</h3>
+              <p class="text-[13px] text-zinc-400 mt-0.5">Customize how TradingView 2.0 renders motion and density.</p>
+            </div>
+            <div class="flex items-center justify-between gap-4">
+              <div>
+                <p class="text-[14px] font-medium text-white">Theme</p>
+                <p class="text-[12.5px] text-zinc-400">Obsidian dark mode is active across all views.</p>
+              </div>
+              <span class="px-3 py-1 rounded-full bg-[#1d1d21] border border-[#2d2d32] text-[12px] text-zinc-200">Dark</span>
+            </div>
+            <label class="flex items-center justify-between gap-4 cursor-pointer pt-2 border-t border-[#232327]">
+              <div>
+                <p class="text-[14px] font-medium text-white">Reduced particle motion</p>
+                <p class="text-[12.5px] text-zinc-400">Slows down the Creating background stream for comfort.</p>
+              </div>
+              <input id="reducedMotionToggle" type="checkbox" class="w-4 h-4 accent-white" />
+            </label>
+          </div>
+
+          <!-- BILLING PANEL -->
+          <div id="stab-billing" class="stab-panel hidden surface-card rounded-[20px] p-6 sm:p-7 space-y-4">
+            <div>
+              <h3 class="text-[16px] font-semibold text-white">Billing</h3>
+              <p class="text-[13px] text-zinc-400 mt-0.5">Business plan — Active</p>
+            </div>
+            <div class="p-4 rounded-2xl bg-[#161619] border border-[#26262b] flex items-center justify-between gap-4">
+              <div>
+                <p class="text-[14px] font-semibold text-white">TradingView 2.0 Pro</p>
+                <p class="text-[12.5px] text-zinc-400 mt-0.5">Unlimited agent runs · Team workspace</p>
+              </div>
+              <span class="text-[14px] font-semibold text-white">$49/mo</span>
+            </div>
+          </div>
+
+          <!-- INTEGRATIONS PANEL -->
+          <div id="stab-integrations" class="stab-panel hidden surface-card rounded-[20px] p-6 sm:p-7 space-y-4">
+            <div>
+              <h3 class="text-[16px] font-semibold text-white">Integrations</h3>
+              <p class="text-[13px] text-zinc-400 mt-0.5">Connect external tools to your TradingView 2.0 Orb.</p>
+            </div>
+            <div class="space-y-3">
+              <div class="flex items-center justify-between p-3.5 rounded-2xl bg-[#161619] border border-[#26262b]">
+                <div>
+                  <p class="text-[14px] font-medium text-white">Google</p>
+                  <p class="text-[12px] text-zinc-400">Sync repositories and pull requests</p>
+                </div>
+                <button type="button" class="int-toggle-btn px-3.5 py-1.5 rounded-full bg-white text-zinc-950 text-[12px] font-semibold transition">Connected</button>
+              </div>
+              <div class="flex items-center justify-between p-3.5 rounded-2xl bg-[#161619] border border-[#26262b]">
+                <div>
+                  <p class="text-[14px] font-medium text-white">Slack</p>
+                  <p class="text-[12px] text-zinc-400">Send launch updates to channels</p>
+                </div>
+                <button type="button" class="int-toggle-btn px-3.5 py-1.5 rounded-full bg-[#232327] text-zinc-200 text-[12px] font-medium hover:bg-[#2d2d32] transition">Connect</button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </main>
+
+  <!-- In-page Delete Account Confirmation Modal -->
+  <div id="deleteModal" class="hidden fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
+    <div class="surface-card rounded-[22px] max-w-md w-full p-6 space-y-4 shadow-2xl border border-red-900/60">
+      <h3 class="text-[17px] font-semibold text-white">Delete your account?</h3>
+      <p class="text-[13.5px] text-zinc-400 leading-relaxed">This removes your profile and signs you out of every device. Workspace data you created stays with TradingView 2.0.</p>
+      <div class="flex justify-end gap-2.5 pt-2">
+        <button type="button" id="cancelDeleteBtn" class="px-4 py-2 rounded-full bg-[#18181b] hover:bg-[#232327] border border-[#2d2d32] text-[13px] font-medium text-zinc-200 transition">Cancel</button>
+        <button type="button" id="confirmDeleteBtn" class="px-4 py-2 rounded-full bg-[#ef4444] hover:bg-[#dc2626] text-[13px] font-semibold text-white transition">Delete account</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Toast -->
+  <div id="toast" class="fixed bottom-6 right-5 z-50 px-3.5 py-2 rounded-xl bg-[#18181b]/95 border border-white/10 text-xs text-zinc-200 shadow-xl backdrop-blur-md transition-all duration-200 opacity-0 translate-y-2 pointer-events-none"></div>
+
+  <script>
+    const CREATING_CONFIG = {
+      speed: 1.15,
+      orangeRatio: 0.58,
+      pulseAmp: 0.85,
+      waistTightness: 0.88
+    };
+
+    let currentView = "search";
+    let authMode = "signup"; // "signup" or "signin"
+    let isRunning = true;
+    let reducedMotion = false;
+    let focusHidden = false;
+    let haloRafId = null;
+    let haloStreams = [];
+    let haloTime = 0;
+    let toastTimer = null;
+
+    function showToast(msg) {
+      const el = document.getElementById("toast");
+      if (!el) return;
+      el.textContent = msg;
+      el.classList.remove("opacity-0", "translate-y-2");
+      clearTimeout(toastTimer);
+      toastTimer = setTimeout(() => {
+        el.classList.add("opacity-0", "translate-y-2");
+      }, 2400);
+    }
+
+    // =========================================================================
+    // VIEW SWITCHING (SEARCH / SIGN UP / SETTINGS)
+    // =========================================================================
+    function showView(view, subMode) {
+      currentView = view;
+      ["search", "auth", "settings"].forEach(v => {
+        document.getElementById("view-" + v).classList.toggle("hidden", v !== view);
+      });
+
+      const header = document.getElementById("topHeader");
+      header.classList.toggle("bg-[#070708]/90", view !== "search");
+      header.classList.toggle("backdrop-blur-md", view !== "search");
+      header.classList.toggle("border-b", view !== "search");
+      header.classList.toggle("border-[#1f1f23]", view !== "search");
+
+      const expandBtn = document.getElementById("expandFocusBtn");
+      expandBtn.classList.toggle("hidden", view !== "search");
+
+      document.querySelectorAll(".top-nav-btn").forEach(btn => {
+        const active = btn.dataset.view === view;
+        btn.classList.toggle("bg-white/15", active);
+        btn.classList.toggle("text-white", active);
+        btn.classList.toggle("text-zinc-300", !active);
+        btn.classList.toggle("hover:text-white", !active);
+      });
+
+      if (view === "auth" && subMode) {
+        setAuthMode(subMode);
+      }
+
+      if (view === "search") {
+        startHaloAnimation();
+      } else {
+        stopHaloAnimation();
+        if (focusHidden) toggleFocusMode(false);
+      }
+      window.scrollTo({ top: 0, behavior: "instant" });
+    }
+
+    // =========================================================================
+    // HALO CREATING PARTICLE ENGINE
+    // =========================================================================
+    function initHaloStreams() {
+      haloStreams = [];
+      const count = 96;
+      for (let i = 0; i < count; i++) {
+        const side = i % 2 === 0 ? -1 : 1;
+        const idx = Math.floor(i / 2);
+        const totalHalf = count / 2;
+        const u = (idx / (totalHalf - 1)) * 2 - 1;
+        const seed = Math.sin(i * 12.9898) * 43758.5453;
+        const rand = seed - Math.floor(seed);
+        const seed2 = Math.sin(i * 78.233 + 1.7) * 43758.5453;
+        const rand2 = seed2 - Math.floor(seed2);
+        haloStreams.push({
+          side,
+          u,
+          dots: 34 + Math.floor(rand * 16),
+          phase: rand * Math.PI * 2,
+          speedMul: 0.72 + rand2 * 0.68,
+          colorRoll: rand2,
+          dotBaseSize: 1.4 + rand * 1.2,
+          zDepth: 0.52 + rand2 * 0.48
+        });
+      }
+    }
+
+    function resizeHaloCanvas() {
+      const canvas = document.getElementById("haloCanvas");
+      const root = document.getElementById("view-search");
+      if (!canvas || !root || root.classList.contains("hidden")) return;
+      const rect = root.getBoundingClientRect();
+      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+      canvas.width = Math.max(1, Math.floor(rect.width * dpr));
+      canvas.height = Math.max(1, Math.floor(rect.height * dpr));
+      const ctx = canvas.getContext("2d");
+      if (ctx) ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    }
+
+    function drawHaloFrame() {
+      const canvas = document.getElementById("haloCanvas");
+      const root = document.getElementById("view-search");
+      if (!canvas || !root || root.classList.contains("hidden")) {
+        haloRafId = null;
+        return;
+      }
+      const ctx = canvas.getContext("2d");
+      if (!ctx) return;
+
+      const w = root.clientWidth || window.innerWidth;
+      const h = root.clientHeight || window.innerHeight;
+      const cfg = CREATING_CONFIG;
+      const speedFactor = (isRunning ? cfg.speed : 0.25) * (reducedMotion ? 0.35 : 1);
+
+      haloTime += 0.016 * speedFactor;
+      ctx.clearRect(0, 0, w, h);
+
+      const cx = w * 0.5;
+      const cy = h * 0.5;
+      const waistHalfW = Math.min(w * 0.16, 215) * cfg.waistTightness;
+      const spreadX = w * 0.65;
+      const spreadY = h * 0.58;
+
+      for (let s = 0; s < haloStreams.length; s++) {
+        const st = haloStreams[s];
+        const isOrange = st.colorRoll < cfg.orangeRatio;
+        const isWhite = !isOrange && st.colorRoll < cfg.orangeRatio + 0.32;
+
+        for (let d = 0; d < st.dots; d++) {
+          const t = (d / st.dots + (haloTime * 0.18 * st.speedMul + st.phase * 0.12)) % 1;
+          const xOffset = st.u * (waistHalfW + Math.pow(t, 2.08) * spreadX);
+          const yStart = h * 0.03;
+          const yOuter = spreadY * (0.96 + 0.16 * Math.abs(st.u));
+          const yOffset = st.side * (yStart + Math.pow(t, 1.12) * yOuter);
+
+          const x = cx + xOffset;
+          const y = cy + yOffset;
+          if (x < -12 || x > w + 12 || y < -12 || y > h + 12) continue;
+
+          const pulsePos = (haloTime * 0.58 * st.speedMul + st.phase) % 1;
+          const distPulse = Math.abs(t - pulsePos);
+          const pulseBoost = Math.max(0, 1 - distPulse * 5.2) * cfg.pulseAmp;
+
+          const edgeFade = Math.sin(Math.min(1, t) * Math.PI);
+          const alpha = Math.min(1, (0.22 + edgeFade * 0.62 + pulseBoost * 0.45) * st.zDepth);
+          const radius = st.dotBaseSize * (0.64 + t * 0.74 + pulseBoost * 0.55);
+
+          if (isOrange) {
+            ctx.fillStyle = pulseBoost > 0.3
+              ? `rgba(251, 146, 60, ${alpha.toFixed(3)})`
+              : `rgba(234, 88, 12, ${alpha.toFixed(3)})`;
+          } else if (isWhite) {
+            ctx.fillStyle = `rgba(244, 244, 245, ${alpha.toFixed(3)})`;
+          } else {
+            ctx.fillStyle = `rgba(161, 161, 170, ${(alpha * 0.72).toFixed(3)})`;
+          }
+
+          ctx.beginPath();
+          ctx.arc(x, y, radius, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      }
+
+      haloRafId = requestAnimationFrame(drawHaloFrame);
+    }
+
+    function startHaloAnimation() {
+      stopHaloAnimation();
+      if (!haloStreams.length) initHaloStreams();
+      resizeHaloCanvas();
+      haloRafId = requestAnimationFrame(drawHaloFrame);
+    }
+
+    function stopHaloAnimation() {
+      if (haloRafId !== null) {
+        cancelAnimationFrame(haloRafId);
+        haloRafId = null;
+      }
+    }
+
+    function setRunningState(active, feedbackText) {
+      isRunning = active;
+      document.getElementById("haloActionStop").classList.toggle("hidden", !active);
+      document.getElementById("haloActionSend").classList.toggle("hidden", active);
+      const feedback = document.getElementById("haloLiveFeedback");
+      if (feedbackText) {
+        feedback.textContent = feedbackText;
+        feedback.classList.remove("opacity-0");
+      } else {
+        feedback.textContent = "";
+        feedback.classList.add("opacity-0");
+      }
+    }
+
+    function toggleFocusMode(forceState) {
+      focusHidden = typeof forceState === "boolean" ? forceState : !focusHidden;
+      document.querySelectorAll(".top-nav-btn, #headerSignInBtn, #headerSignUpBtn").forEach(el => {
+        el.classList.toggle("opacity-0", focusHidden);
+        el.classList.toggle("pointer-events-none", focusHidden);
+      });
+    }
+
+    // =========================================================================
+    // AUTH (SIGN UP / SIGN IN)
+    // =========================================================================
+    function setAuthMode(mode) {
+      authMode = mode;
+      const isSignUp = mode === "signup";
+      document.getElementById("authHeading").textContent = isSignUp ? "Sign up for TradingView 2.0" : "Sign in to TradingView 2.0";
+      document.getElementById("authSubheading").textContent = isSignUp
+        ? "Start building with your agent in seconds."
+        : "Welcome back. Pick up where you left off.";
+      document.getElementById("authNameField").classList.toggle("hidden", !isSignUp);
+      document.getElementById("forgotPwdBtn").classList.toggle("hidden", isSignUp);
+      document.getElementById("authPassword").placeholder = isSignUp ? "Create a strong password" : "Enter your password";
+      document.getElementById("authSubmitBtn").textContent = isSignUp ? "Create account" : "Sign in";
+      document.getElementById("authSwitchPrompt").textContent = isSignUp ? "Already have an account?" : "New to Halo?";
+      document.getElementById("authSwitchBtn").textContent = isSignUp ? "Sign in" : "Create an account";
+    }
+
+    // =========================================================================
+    // SETTINGS
+    // =========================================================================
+    function setSettingsTab(tab) {
+      document.querySelectorAll(".stab-btn").forEach(btn => {
+        const isDanger = btn.dataset.stab === "danger";
+        const active = btn.dataset.stab === tab;
+        if (!isDanger) {
+          btn.classList.toggle("bg-[#1d1d21]", active);
+          btn.classList.toggle("text-white", active);
+          btn.classList.toggle("text-zinc-400", !active);
+          btn.classList.toggle("hover:text-zinc-200", !active);
+        } else {
+          btn.classList.toggle("bg-red-500/15", active);
+        }
+      });
+
+      if (tab === "danger") {
+        document.querySelectorAll(".stab-panel").forEach(p => p.classList.add("hidden"));
+        document.getElementById("stab-profile").classList.remove("hidden");
+        document.getElementById("dangerZoneCard").scrollIntoView({ behavior: "smooth", block: "center" });
+        return;
+      }
+
+      document.querySelectorAll(".stab-panel").forEach(p => {
+        p.classList.toggle("hidden", p.id !== "stab-" + tab);
+      });
+    }
+
+    function updateAvatarInitials() {
+      const av = document.getElementById("profileAvatar");
+      if (av.querySelector("img")) return;
+      const fn = (document.getElementById("profFirstName").value || "M").trim();
+      const ln = (document.getElementById("profLastName").value || "C").trim();
+      av.textContent = ((fn[0] || "") + (ln[0] || "")).toUpperCase() || "MC";
+    }
+
+    // =========================================================================
+    // BIND EVENTS
+    // =========================================================================
+    function bindAll() {
+      document.querySelectorAll(".top-nav-btn").forEach(btn => {
+        btn.addEventListener("click", () => {
+          showView(btn.dataset.view, btn.dataset.view === "auth" ? "signup" : undefined);
+        });
+      });
+
+      document.getElementById("brandBtn").addEventListener("click", () => showView("search"));
+      document.getElementById("headerSignInBtn").addEventListener("click", () => showView("auth", "signin"));
+      document.getElementById("headerSignUpBtn").addEventListener("click", () => showView("auth", "signup"));
+      document.getElementById("expandFocusBtn").addEventListener("click", () => {
+        toggleFocusMode();
+        showToast(focusHidden ? "Minimal focus mode on" : "Navigation restored");
+      });
+
+      // Search / Prompt
+      document.getElementById("haloPromptForm").addEventListener("submit", e => {
+        e.preventDefault();
+        const input = document.getElementById("haloPromptInput");
+        const text = (input.value || "").trim();
+        if (isRunning && !text) {
+          setRunningState(false, "");
+          return;
+        }
+        const task = text || "Plan a launch for Friday";
+        setRunningState(true, `Working on: "${task}"...`);
+        input.value = "";
+      });
+
+      // Auth
+      document.getElementById("authSwitchBtn").addEventListener("click", () => {
+        setAuthMode(authMode === "signup" ? "signin" : "signup");
+      });
+
+      document.getElementById("togglePwdBtn").addEventListener("click", () => {
+        const pwd = document.getElementById("authPassword");
+        pwd.type = pwd.type === "password" ? "text" : "password";
+      });
+
+      document.getElementById("forgotPwdBtn").addEventListener("click", () => {
+        showToast("Password reset link sent to your email");
+      });
+
+      document.getElementById("oauthGoogleBtn").addEventListener("click", () => {
+        showToast("Signed in with Google");
+        showView("search");
+      });
+
+      document.getElementById("oauthGoogleBtn").addEventListener("click", () => {
+        showToast("Signed in with Google");
+        showView("search");
+      });
+
+      document.querySelectorAll(".legal-link").forEach(btn => {
+        btn.addEventListener("click", () => showToast("Halo Terms & Privacy Policy"));
+      });
+
+      document.getElementById("authForm").addEventListener("submit", e => {
+        e.preventDefault();
+        const email = document.getElementById("authEmail").value.trim();
+        if (authMode === "signup") {
+          const full = document.getElementById("authFullName").value.trim().split(/\s+/);
+          if (full[0]) document.getElementById("profFirstName").value = full[0];
+          if (full.slice(1).join(" ")) document.getElementById("profLastName").value = full.slice(1).join(" ");
+          updateAvatarInitials();
+        }
+        if (email) document.getElementById("profEmail").value = email;
+        showToast(authMode === "signup" ? "Account created! Welcome to TradingView 2.0." : "Signed in to TradingView 2.0");
+        showView("search");
+      });
+
+      // Settings tabs
+      document.querySelectorAll(".stab-btn").forEach(btn => {
+        btn.addEventListener("click", () => setSettingsTab(btn.dataset.stab));
+      });
+
+      // Profile form
+      const bioEl = document.getElementById("profBio");
+      const bioCounter = document.getElementById("bioCounter");
+      bioEl.addEventListener("input", () => {
+        bioCounter.textContent = `${bioEl.value.length}/240`;
+      });
+      document.getElementById("profFirstName").addEventListener("input", updateAvatarInitials);
+      document.getElementById("profLastName").addEventListener("input", updateAvatarInitials);
+
+      document.getElementById("avatarUploadInput").addEventListener("change", e => {
+        const file = e.target.files && e.target.files[0];
+        if (!file) return;
+        const reader = new FileReader();
+        reader.onload = ev => {
+          const av = document.getElementById("profileAvatar");
+          av.innerHTML = `<img src="${ev.target.result}" alt="Avatar" class="w-full h-full object-cover" />`;
+          showToast("Profile photo updated");
+        };
+        reader.readAsDataURL(file);
+      });
+
+      document.getElementById("removeAvatarBtn").addEventListener("click", () => {
+        const av = document.getElementById("profileAvatar");
+        av.innerHTML = "";
+        updateAvatarInitials();
+        showToast("Profile photo removed");
+      });
+
+      document.getElementById("profileForm").addEventListener("submit", e => {
+        e.preventDefault();
+        updateAvatarInitials();
+        showToast("Profile changes saved");
+      });
+
+      // Danger zone
+      document.getElementById("exportDataBtn").addEventListener("click", () => {
+        const payload = {
+          firstName: document.getElementById("profFirstName").value,
+          lastName: document.getElementById("profLastName").value,
+          email: document.getElementById("profEmail").value,
+          username: "tradingview2.app/" + document.getElementById("profUsername").value,
+          timezone: document.getElementById("profTimezone").value,
+          bio: bioEl.value
+        };
+        const blob = new Blob([JSON.stringify(payload, null, 2)], { type: "application/json" });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement("a");
+        a.href = url;
+        a.download = "halo-account-export.json";
+        a.click();
+        URL.revokeObjectURL(url);
+        showToast("Account data exported as JSON");
+      });
+
+      document.getElementById("deleteAccountBtn").addEventListener("click", () => {
+        document.getElementById("deleteModal").classList.remove("hidden");
+      });
+      document.getElementById("cancelDeleteBtn").addEventListener("click", () => {
+        document.getElementById("deleteModal").classList.add("hidden");
+      });
+      document.getElementById("confirmDeleteBtn").addEventListener("click", () => {
+        document.getElementById("deleteModal").classList.add("hidden");
+        showToast("Account deleted — signed out");
+        showView("auth", "signup");
+      });
+
+      // Other settings controls
+      document.getElementById("signOutAllBtn").addEventListener("click", () => {
+        showToast("Signed out of all other devices");
+      });
+
+      document.getElementById("reducedMotionToggle").addEventListener("change", e => {
+        reducedMotion = e.target.checked;
+        showToast(reducedMotion ? "Reduced particle motion enabled" : "Full particle motion restored");
+      });
+
+      document.querySelectorAll(".int-toggle-btn").forEach(btn => {
+        btn.addEventListener("click", () => {
+          const connected = btn.textContent.trim() === "Connected";
+          btn.textContent = connected ? "Connect" : "Connected";
+          btn.classList.toggle("bg-white", !connected);
+          btn.classList.toggle("text-zinc-950", !connected);
+          btn.classList.toggle("bg-[#232327]", connected);
+          btn.classList.toggle("text-zinc-200", connected);
+          showToast(connected ? "Integration disconnected" : "Integration connected");
+        });
+      });
+
+      window.addEventListener("resize", resizeHaloCanvas);
+    }
+
+    window.addEventListener("load", () => {
+      if (window.lucide) window.lucide.createIcons();
+      bindAll();
+      setAuthMode("signup");
+      setSettingsTab("profile");
+      setRunningState(true);
+      showView("search");
+    });
+  </script>
+</body>
+</html>
