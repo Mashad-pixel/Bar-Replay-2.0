@@ -55,6 +55,7 @@ FALLBACK_ANCHOR_PRICES: Dict[str, float] = {
     "USD/INR": 85.1800,
     "USD/CHF": 0.89820,
     "NZD/USD": 0.56480,
+    "NAS100": 21450.25,
 }
 
 

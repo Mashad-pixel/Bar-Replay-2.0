@@ -18,6 +18,7 @@ STOOQ_TICKERS = {
     "USD/INR": "usdinr",
     "USD/CHF": "usdchf",
     "NZD/USD": "nzdusd",
+    "NAS100": "^ndx",
 }
 
 

@@ -1,0 +1,19 @@
+{
+  "raw_rows": 755,
+  "valid_rows": 755,
+  "duplicates_removed": 0,
+  "invalid_ohlc_removed": 0,
+  "invalid_timestamp_removed": 0,
+  "missing_gaps_count": 754,
+  "weekend_breaks_count": 0,
+  "has_volume": true,
+  "volume_type": "tick_volume",
+  "provider": "yfinance_real_1d_t1",
+  "start_ts": 1703548800,
+  "end_ts": 1798070400,
+  "detected_resolution_sec": 86400,
+  "status": "WARNINGS",
+  "warnings": [
+    "Detected 754 non-weekend missing data gap(s). Gaps are preserved\u2014never fabricated."
+  ]
+}

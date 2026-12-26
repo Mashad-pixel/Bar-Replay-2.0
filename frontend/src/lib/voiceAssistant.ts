@@ -166,6 +166,7 @@ const INSTRUMENT_ALIASES: { symbol: string; label: string; patterns: RegExp[] }[
   { symbol: 'AUD/USD', label: 'AUD/USD', patterns: [/\baud\s*\/?\s*usd\b/i, /\baussie(\s+dollar)?\b/i] },
   { symbol: 'NZD/USD', label: 'NZD/USD', patterns: [/\bnzd\s*\/?\s*usd\b/i, /\bkiwi(\s+dollar)?\b/i] },
   { symbol: 'USD/INR', label: 'USD/INR', patterns: [/\busd\s*\/?\s*inr\b/i, /\bdollar\s+rupee\b/i, /\brupee\b/i] },
+  { symbol: 'NAS100', label: 'Nasdaq 100 (NAS100)', patterns: [/\bnas\s*100\b/i, /\bnasdaq(\s*100)?\b/i, /\bndx\b/i, /\bus\s*100\b/i, /\btech\s*100\b/i] },
 ];
 
 const INDICATOR_ALIASES: { name: string; label: string; pattern: RegExp }[] = [
@@ -381,11 +382,11 @@ async function evaluateSingleStep(
     };
   }
 
-  if (/\b(bitcoin|btc|ethereum|eth|solana|dogecoin|crypto|nasdaq|sp500|s&p|apple stock|tesla|tsla|aapl|nvda)\b/i.test(q)) {
+  if (/\b(bitcoin|btc|ethereum|eth|solana|dogecoin|crypto|sp500|s&p|apple stock|tesla|tsla|aapl|nvda)\b/i.test(q)) {
     return {
       action: 'answer',
       reply:
-        'ReplayDesk on this website is configured for 10 Forex, Metals, and Commodities instruments: XAU/USD, XAG/USD, USOIL, EUR/USD, GBP/USD, USD/JPY, USD/CHF, AUD/USD, NZD/USD, and USD/INR. Say "switch to Gold" or "open Watchlist" to view them.',
+        'ReplayDesk is configured for 11 markets: NAS100 (Nasdaq 100), XAU/USD, XAG/USD, USOIL, EUR/USD, GBP/USD, USD/JPY, USD/CHF, AUD/USD, NZD/USD, and USD/INR. Say "switch to Nasdaq" or "open Watchlist" to view them.',
     };
   }
 
@@ -1290,9 +1291,9 @@ function lowerFirst(s: string): string {
 }
 
 function thinkTimeFor(steps: number): number {
-  if (steps > 5) return 2600 + steps * 450; // big task: visibly think first
-  if (steps > 1) return 1100 + steps * 300;
-  return 480;
+  if (steps > 5) return 1200 + steps * 180; // big task: noticeably thinks without feeling sluggish
+  if (steps > 1) return 350 + steps * 120;
+  return 120;
 }
 
 /**

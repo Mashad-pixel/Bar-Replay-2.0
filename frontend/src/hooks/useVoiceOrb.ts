@@ -271,14 +271,14 @@ export function useVoiceOrb(options: {
         setOrbVisible(false);
         scheduleWakeStandby(260);
       } else if (afterAction === "listen_command") {
-        // Brief acoustic settle delay so the microphone never picks up speaker tail echo
+        // Short acoustic settle delay so the mic never picks up speaker tail echo
         window.setTimeout(() => {
           if (mountedRef.current && modeRef.current === "idle") {
             void startCommandListeningRef.current();
           }
-        }, 180);
+        }, 90);
       } else {
-        scheduleWakeStandby(260);
+        scheduleWakeStandby(140);
       }
     },
     [scheduleWakeStandby]
@@ -392,7 +392,7 @@ export function useVoiceOrb(options: {
 
       // Chrome silently drops `speak()` if called on the same tick as `cancel()`
       if (wasBusy) {
-        window.setTimeout(dispatchSpeak, 60);
+        window.setTimeout(dispatchSpeak, 30);
       } else {
         dispatchSpeak();
       }
@@ -414,7 +414,7 @@ export function useVoiceOrb(options: {
       setOrbState("thinking");
 
       const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
-      const minThinkMs = optionsRef.current.thinkingDelayMs ?? 480;
+      const minThinkMs = optionsRef.current.thinkingDelayMs ?? 120;
       const startedAt = Date.now();
       setTaskProgress(null);
 
@@ -440,7 +440,7 @@ export function useVoiceOrb(options: {
             if (cmds[i].type === "dismiss_orb") continue;
             if (total > 1) setTaskProgress({ current: Math.min(total, i + 1), total });
             optionsRef.current.onNavigate?.(res.path ?? "", { ...res, command: cmds[i], commands: undefined });
-            if (cmds.length > 1 && i < cmds.length - 1) await sleep(750);
+            if (cmds.length > 1 && i < cmds.length - 1) await sleep(260);
           }
         }
         setTaskProgress(null);
@@ -722,7 +722,7 @@ export function useVoiceOrb(options: {
           const capturedRaw = combined;
           wakeInterimTimer = window.setTimeout(() => {
             handleFinalWake(capturedRemainder, capturedRaw);
-          }, 950);
+          }, 420);
         }
       }
     };

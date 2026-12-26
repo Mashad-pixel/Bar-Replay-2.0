@@ -44,6 +44,7 @@ function loadLists(allSymbols: string[]): CustomList[] {
 }
 
 function badgeStyle(symbol: string): { gradient: string; label: string } {
+  if (symbol === 'NAS100') return { gradient: 'from-sky-400 to-blue-600 text-slate-950', label: 'NDX' };
   if (symbol === 'XAU/USD') return { gradient: 'from-amber-400 to-yellow-600 text-slate-950', label: 'AU' };
   if (symbol === 'XAG/USD') return { gradient: 'from-slate-300 to-slate-500 text-slate-950', label: 'AG' };
   if (symbol === 'USOIL') return { gradient: 'from-orange-500 to-red-600 text-white', label: 'OIL' };
@@ -73,8 +74,8 @@ export const WatchlistView: React.FC<Props> = ({
   const [lists, setLists] = useState<CustomList[]>(() => loadLists(allSymbols));
   const [activeListId, setActiveListId] = useState<string>('default');
   const [search, setSearch] = useState('');
-  const [category, setCategory] = useState<'ALL' | 'FAV' | 'forex' | 'metals' | 'commodities'>('ALL');
-  const [favorites, setFavorites] = useState<string[]>(['XAU/USD', 'EUR/USD', 'USOIL', 'GBP/USD']);
+  const [category, setCategory] = useState<'ALL' | 'FAV' | 'indices' | 'forex' | 'metals' | 'commodities'>('ALL');
+  const [favorites, setFavorites] = useState<string[]>(['NAS100', 'XAU/USD', 'EUR/USD', 'USOIL', 'GBP/USD']);
 
   // Track short-lived tick flash ("up" | "down") whenever a symbol's live price changes
   const prevPricesRef = useRef<Record<string, number>>({});
@@ -273,6 +274,7 @@ export const WatchlistView: React.FC<Props> = ({
               [
                 ['ALL', 'All Markets'],
                 ['FAV', `Favorites (${favorites.length})`],
+                ['indices', 'Indices'],
                 ['metals', 'Metals'],
                 ['forex', 'Forex'],
                 ['commodities', 'Energy & Oil'],

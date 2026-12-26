@@ -199,7 +199,7 @@ describe('Multi-step requests and loss analysis', () => {
     );
     expect(big.stepCount).toBe(7);
     expect(big.commands?.length).toBe(7);
-    expect(big.thinkMs).toBeGreaterThan(5000);
+    expect(big.thinkMs).toBeGreaterThan(2000);
 
     const small = await evaluateWebsiteVoiceQuery('open my journal, check my stats', makeContext());
     expect(small.stepCount).toBe(2);
@@ -457,6 +457,9 @@ describe('ReplayDesk Siri Website Voice Assistant', () => {
 
     const btRes = await evaluateWebsiteVoiceQuery('Open backtester', makeContext());
     expect(btRes.command).toEqual({ type: 'navigate_view', view: 'backtest' });
+
+    const ndxRes = await evaluateWebsiteVoiceQuery('Switch to Nasdaq', makeContext());
+    expect(ndxRes.command).toEqual({ type: 'switch_instrument', symbol: 'NAS100' });
 
     const calRes = await evaluateWebsiteVoiceQuery('Show trading calendar', makeContext());
     expect(calRes.command).toEqual({ type: 'navigate_view', view: 'calendar' });
