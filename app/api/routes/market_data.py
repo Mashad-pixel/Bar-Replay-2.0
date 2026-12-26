@@ -21,8 +21,13 @@ def list_live_markets():
 
 
 @router.get("/news/live")
-def list_live_news(limit: int = Query(16, ge=1, le=40), symbol: Optional[str] = Query(default=None)):
-    return {"items": live_news.get_headlines(limit=limit, symbol=symbol)}
+def list_live_news(
+    limit: int = Query(24, ge=1, le=60),
+    symbol: Optional[str] = Query(default=None),
+    today_only: bool = Query(default=False),
+    force: bool = Query(default=False),
+):
+    return {"items": live_news.get_headlines(limit=limit, symbol=symbol, today_only=today_only, force=force)}
 
 
 @router.get("/indicators/supported")

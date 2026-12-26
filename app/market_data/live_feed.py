@@ -1,4 +1,5 @@
 from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime, timezone
 import json
 import random
 import threading
@@ -23,6 +24,25 @@ SWISSQUOTE_SPOT_SYMBOLS = {
     "USD/CHF",
     "NZD/USD",
 }
+
+
+def is_fx_market_open_utc(now: Optional[datetime] = None) -> bool:
+    """
+    Accurate global FX / Spot Metals / Energy session check (UTC):
+    - Open: Sunday 22:00 UTC through Friday 21:00 UTC.
+    - Closed: Friday 21:00 UTC through Sunday 22:00 UTC (all day Saturday & most of Sunday).
+    """
+    dt = now or datetime.now(timezone.utc)
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=timezone.utc)
+    wd = dt.weekday()  # Mon=0 .. Fri=4, Sat=5, Sun=6
+    if wd == 5:
+        return False
+    if wd == 4 and dt.hour >= 21:
+        return False
+    if wd == 6 and dt.hour < 22:
+        return False
+    return True
 
 FALLBACK_ANCHOR_PRICES: Dict[str, float] = {
     "XAU/USD": 2652.40,
@@ -354,6 +374,38 @@ class LiveMarketFeed:
         inc = float(spec.min_price_increment or 0.0001)
         spread = float(spec.spread_assumption or (inc * 2))
 
+        if not is_fx_market_open_utc():
+            # Markets are genuinely closed on weekends: return real last price with market_open=False, NO fake movement!
+            half_spread = spread / 2.0
+            with self._lock:
+                cur_px = self._current_price.get(sym, FALLBACK_ANCHOR_PRICES.get(sym, 1.0))
+                ref_open = self._ref_open_24h.get(sym, cur_px)
+                hi_24 = self._high_24h.get(sym, cur_px)
+                lo_24 = self._low_24h.get(sym, cur_px)
+                spark_copy = list(self._sparklines.get(sym, [cur_px]))
+                provider = self._last_provider.get(sym, "last_session_close")
+                dir_val = self._last_direction.get(sym, "flat")
+            bid = round(max(inc, cur_px - half_spread), spec.price_precision)
+            ask = round(cur_px + half_spread, spec.price_precision)
+            chg = round(cur_px - ref_open, spec.price_precision)
+            chg_pct = round((chg / ref_open) * 100.0, 3) if ref_open > 0 else 0.0
+            return {
+                "symbol": sym,
+                "price": cur_px,
+                "bid": bid,
+                "ask": ask,
+                "spread": round(ask - bid, spec.price_precision),
+                "change": chg,
+                "change_pct": chg_pct,
+                "high_24h": hi_24,
+                "low_24h": lo_24,
+                "sparkline": spark_copy,
+                "direction": dir_val,
+                "timestamp": int(stored_last_ts or int(time.time())),
+                "provider": provider,
+                "market_open": False,
+            }
+
         with self._lock:
             if sym not in self._current_price:
                 base_px = round(FALLBACK_ANCHOR_PRICES.get(sym, 1.0), spec.price_precision)
@@ -422,7 +474,7 @@ class LiveMarketFeed:
             "direction": dir_val,
             "timestamp": eff_ts,
             "provider": provider,
-            "market_open": True,
+            "market_open": is_fx_market_open_utc(),
         }
         with self._lock:
             self._quote_cache[sym] = (now_mono, dict(quote))
@@ -441,6 +493,7 @@ class LiveMarketFeed:
             return self._advance_stream_tick(sym, stored_last_ts=stored_last_ts)
 
         now_mono = time.monotonic()
+        mkt_open = is_fx_market_open_utc()
 
         # 1. Backfill recent 1m bars periodically (every `bars_ttl_sec` or on initial start)
         need_bars = force_backfill or (now_mono - self._bars_fetched_at.get(sym, 0.0) >= self.bars_ttl_sec)
@@ -488,7 +541,9 @@ class LiveMarketFeed:
             if abs(wall_now - int(quote["timestamp"])) <= 300:
                 eff_ts = max(eff_ts, wall_now)
             quote["timestamp"] = eff_ts
-            self.record_tick(sym, quote["price"], eff_ts)
+            quote["market_open"] = mkt_open
+            if mkt_open:
+                self.record_tick(sym, quote["price"], eff_ts)
             with self._lock:
                 self._quote_cache[sym] = (now_mono, dict(quote))
             return quote
@@ -626,4 +681,4 @@ class LiveMarketFeed:
         return pd.concat([hist_prefix, merged_tail], ignore_index=True)
 
 
-live_feed = LiveMarketFeed(quote_ttl_sec=0.8, bars_ttl_sec=45.0, http_timeout=3.5, continuous_stream=True)
+live_feed = LiveMarketFeed(quote_ttl_sec=2.0, bars_ttl_sec=45.0, http_timeout=3.5, continuous_stream=False)

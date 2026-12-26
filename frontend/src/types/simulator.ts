@@ -269,6 +269,8 @@ export interface LiveNewsItem {
   category: string;
   symbol: string | null;
   published_at: string;
+  published_ts?: number;
+  is_today?: boolean;
 }
 
 export interface ReplayStatePayload {

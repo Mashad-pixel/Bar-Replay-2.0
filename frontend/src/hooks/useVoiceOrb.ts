@@ -95,7 +95,7 @@ export function useVoiceOrb(options: {
 }) {
   const [orbState, setOrbState] = useState<OrbState>("idle");
   const [orbVisible, setOrbVisible] = useState<boolean>(false);
-  const [voiceId, setVoiceId] = useState<VoicePresetId>(options.defaultVoice ?? "atlas");
+  const [voiceId, setVoiceId] = useState<VoicePresetId>(options.defaultVoice ?? "nova");
   const [inputVol, setInputVol] = useState(0);
   const [outputVol, setOutputVol] = useState(0.15);
   const [transcript, setTranscript] = useState("");

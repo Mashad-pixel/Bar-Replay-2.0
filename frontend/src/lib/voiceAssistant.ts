@@ -17,6 +17,7 @@ export type AssistantMainView =
   | 'watchlist'
   | 'chart'
   | 'explore'
+  | 'news'
   | 'journal'
   | 'calendar'
   | 'backtest'
@@ -364,7 +365,7 @@ async function evaluateSingleStep(
       return {
         action: 'answer',
         reply:
-          "I'm here and ready to help with your work on ReplayDesk. Ask me if any trades have been taken, say 'check my stats' or 'open my journal', or control any chart feature.",
+          "I'm listening. Ask about your trades, check your stats, or open your journal, watchlist, or news.",
       };
     }
     return evaluateSingleStep(wakeParsed.remainder, ctx);
@@ -724,29 +725,47 @@ async function evaluateSingleStep(
     };
   }
 
-  // Live trading news ("latest news", "gold news", "market news", "what's happening in the market")
+  // Live / Today's trading news ("open news", "latest news", "gold news", "today's news")
   if (/\b(news|headlines?|updates?\s+on\s+(?:the\s+)?market|what'?s\s+happening\s+in\s+(?:the\s+)?market)\b/i.test(q)) {
     const matchedSym = matchInstrument(q);
     const items = ctx.liveNews ?? [];
+    const wantToday = /\btoday('?s)?\b/i.test(q);
+    const todayPool = wantToday ? items.filter((n) => n.is_today) : items;
+    const basePool = todayPool.length > 0 ? todayPool : items;
     const scoped = matchedSym
-      ? items.filter((n) => (n.symbol || '').toUpperCase() === matchedSym.symbol)
-      : items;
-    const pick = scoped.length > 0 ? scoped : items;
+      ? basePool.filter((n) => (n.symbol || '').toUpperCase() === matchedSym.symbol)
+      : basePool;
+    const pick = scoped.length > 0 ? scoped : basePool;
+
+    if (hasNavVerb && !matchedSym && !/\b(latest|today|what|tell|read)\b/i.test(q)) {
+      return {
+        action: 'navigate',
+        path: '/news',
+        command: { type: 'navigate_view', view: 'news' },
+        reply: pick.length > 0
+          ? `Opening Market News. Top headline right now: ${pick[0].title}.`
+          : 'Opening Market News.',
+      };
+    }
     if (pick.length === 0) {
       return {
         action: 'navigate',
-        path: '/explore',
-        command: { type: 'navigate_view', view: 'explore' },
-        reply: 'Opening Explore Markets where the live trading news feed is located. Headlines are still loading.',
+        path: '/news',
+        command: { type: 'navigate_view', view: 'news' },
+        reply: 'Opening Market News. Headlines are still loading from the feeds.',
       };
     }
     const top = pick.slice(0, 3).map((n) => n.title).join('. ');
     const lead =
       matchedSym && scoped.length > 0
         ? `Here are the latest ${matchedSym.label} headlines. `
-        : 'Here are the latest live trading headlines. ';
+        : wantToday && todayPool.length > 0
+        ? "Here is today's market news. "
+        : 'Here are the latest trading headlines. ';
     return {
-      action: 'answer',
+      action: 'navigate',
+      path: '/news',
+      command: { type: 'navigate_view', view: 'news' },
       reply: `${lead}${top}.`,
     };
   }

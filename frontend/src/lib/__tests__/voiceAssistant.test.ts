@@ -211,7 +211,7 @@ describe('ReplayDesk Siri Website Voice Assistant', () => {
   it('handles "Orb" wake command both standalone and combined with commands', async () => {
     const greet = await evaluateWebsiteVoiceQuery('Orb', makeContext());
     expect(greet.action).toBe('answer');
-    expect(greet.reply).toContain('ready to help with your work on ReplayDesk');
+    expect(greet.reply).toContain("I'm listening");
 
     const oneBreath = await evaluateWebsiteVoiceQuery(
       'Orb, open my journal',
@@ -311,7 +311,7 @@ describe('ReplayDesk Siri Website Voice Assistant', () => {
         ],
       })
     );
-    expect(newsRes.action).toBe('answer');
+    expect(newsRes.command).toEqual({ type: 'navigate_view', view: 'news' });
     expect(newsRes.reply).toContain('Gold (XAU/USD) headlines');
     expect(newsRes.reply).toContain('Gold rallies as Treasury yields pull back');
   });

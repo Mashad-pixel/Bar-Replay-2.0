@@ -20,11 +20,10 @@ export const VoiceOrbAssistant: React.FC<VoiceOrbAssistantProps> = ({ context, o
   const [typing, setTyping] = useState(false);
   const [textInput, setTextInput] = useState('');
   const [permPromptMinimized, setPermPromptMinimized] = useState(false);
-
   const voice = useVoiceOrb({
     onTranscript: (text) => evaluateWebsiteVoiceQuery(text, context),
     onNavigate: (_path, result) => onExecuteResult(result),
-    defaultVoice: 'atlas',
+    defaultVoice: 'nova',
     wakePhraseEnabled: true,
   });
 

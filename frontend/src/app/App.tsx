@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Activity, BookOpen, ChevronDown, ChevronUp, Compass, Eye, EyeOff, FlaskConical,
-  CalendarDays, LineChart, List, MoreHorizontal, PenTool, Plus, Redo2, Save, Undo2, User, X,
+  CalendarDays, LineChart, List, MoreHorizontal, Newspaper, PenTool, Plus, Redo2, Save, Undo2, User, X,
 } from 'lucide-react';
 import { api, mergeReplayState } from '../services/api/client';
 import { CandlestickChart } from '../features/chart/components/CandlestickChart';
@@ -10,6 +10,7 @@ import { ReplayBar } from '../features/replay/components/ReplayBar';
 import { OrderTicketDrawer, TicketSizingMode } from '../features/trading/components/OrderTicketDrawer';
 import { WatchlistView } from '../features/watchlist/components/WatchlistView';
 import { ExploreView } from '../features/explore/components/ExploreView';
+import { NewsView } from '../features/news/components/NewsView';
 import { JournalView } from '../features/journal/components/JournalView';
 import { ProfileView } from '../features/profile/components/ProfileView';
 import { BacktestView } from '../features/backtest/components/BacktestView';
@@ -46,7 +47,7 @@ const DEFAULT_PARAMS: Record<string, Record<string, number>> = {
   FIBONACCI: { period: 50 }, DONCHIAN: { period: 20 }, SUPERTREND: { period: 10, mult: 3 },
 };
 
-type MainView = 'watchlist' | 'chart' | 'explore' | 'journal' | 'calendar' | 'backtest' | 'profile';
+type MainView = 'watchlist' | 'chart' | 'explore' | 'news' | 'journal' | 'calendar' | 'backtest' | 'profile';
 
 const SAVED_DRAWINGS_KEY = (sym: string) => `replaydesk_saved_drawings:${sym}`;
 
@@ -126,6 +127,7 @@ export default function App() {
   const [notes, setNotes] = useState<any[]>([]);
   const [liveTickers, setLiveTickers] = useState<Record<string, MarketTickerSnapshot>>({});
   const [liveNews, setLiveNews] = useState<LiveNewsItem[]>([]);
+  const [newsLoading, setNewsLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [infoMsg, setInfoMsg] = useState<string | null>(null);
 
@@ -292,24 +294,26 @@ export default function App() {
     };
   }, []);
 
-  // Poll live trading news headlines periodically (every 3 minutes)
-  useEffect(() => {
-    let alive = true;
-    const pullNews = async () => {
-      try {
-        const res = await api.listLiveNews(16);
-        if (alive) setLiveNews(res.items || []);
-      } catch {
-        // transient hiccup
-      }
-    };
-    void pullNews();
-    const id = window.setInterval(pullNews, 180000);
-    return () => {
-      alive = false;
-      window.clearInterval(id);
-    };
+  // Poll live trading news headlines periodically (every 2 minutes)
+  const refreshNews = useCallback(async (force = false) => {
+    setNewsLoading(true);
+    try {
+      const res = await api.listLiveNews(24, undefined, false, force);
+      setLiveNews(res.items || []);
+    } catch {
+      // transient hiccup
+    } finally {
+      setNewsLoading(false);
+    }
   }, []);
+
+  useEffect(() => {
+    void refreshNews(false);
+    const id = window.setInterval(() => {
+      void refreshNews(false);
+    }, 120000);
+    return () => window.clearInterval(id);
+  }, [refreshNews]);
 
   useEffect(() => {
     if (!isPlaying || liveMode) return;
@@ -734,6 +738,7 @@ export default function App() {
       else if (p === '/stats' || p === '/analytics') openDockSection('analytics');
       else if (p === '/watchlist') setActiveView('watchlist');
       else if (p === '/explore') setActiveView('explore');
+      else if (p === '/news') setActiveView('news');
       else if (p === '/calendar') setActiveView('calendar');
       else if (p === '/backtest') setActiveView('backtest');
       else if (p === '/profile') setActiveView('profile');
@@ -958,12 +963,19 @@ export default function App() {
 
   return (
     <div className="flex flex-col h-screen w-screen bg-[#0c0f14] text-white overflow-hidden select-none">
-      {/* LIVE ALL-MARKETS STREAMING TICKER STRIP */}
-      {Object.keys(liveTickers).length > 0 && (
+      {/* LIVE / LAST-SESSION ALL-MARKETS TICKER STRIP */}
+      {Object.keys(liveTickers).length > 0 && (() => {
+        const anyOpen = Object.values(liveTickers).some((t) => t.market_open);
+        return (
         <div className="h-[24px] shrink-0 bg-[#070a10] border-b border-[#172030] px-2 flex items-center gap-3 overflow-x-auto [scrollbar-width:none] text-[10.5px]">
-          <span className="inline-flex items-center gap-1 text-[9.5px] font-bold uppercase tracking-wider text-emerald-400 shrink-0">
-            <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
-            LIVE
+          <span
+            className={`inline-flex items-center gap-1 text-[9.5px] font-bold uppercase tracking-wider shrink-0 ${
+              anyOpen ? 'text-emerald-400' : 'text-amber-400'
+            }`}
+            title={anyOpen ? 'Global FX/Metals markets are open' : 'Markets are closed for the weekend — showing last session close prices'}
+          >
+            <span className={`w-1.5 h-1.5 rounded-full ${anyOpen ? 'bg-emerald-400 animate-pulse' : 'bg-amber-400'}`} />
+            {anyOpen ? 'LIVE' : 'MKT CLOSED'}
           </span>
           {Object.values(liveTickers).map((tk) => {
             const up = tk.change_pct >= 0;
@@ -976,7 +988,7 @@ export default function App() {
                 className={`inline-flex items-center gap-1.5 px-1.5 py-0.5 rounded shrink-0 transition ${
                   active ? 'bg-[#162136] text-white' : 'text-[#94a3b8] hover:text-white'
                 }`}
-                title={`Switch to live ${tk.display_name} chart`}
+                title={`Switch to ${tk.display_name} chart`}
               >
                 <span className="font-semibold text-[#e2e8f0]">{tk.symbol}</span>
                 <span className="font-mono tabular-nums text-white">
@@ -993,7 +1005,8 @@ export default function App() {
             );
           })}
         </div>
-      )}
+        );
+      })()}
 
       {/* ACTIVE MAIN VIEW */}
       {activeView === 'watchlist' && (
@@ -1020,6 +1033,15 @@ export default function App() {
           onOpenData={() => openDockSection('data')}
           onOpenAnalytics={() => openDockSection('analytics')}
           onRestoreSession={handleRestoreSession}
+        />
+      )}
+
+      {activeView === 'news' && (
+        <NewsView
+          news={liveNews}
+          loading={newsLoading}
+          onRefresh={() => refreshNews(true)}
+          onOpenInstrument={(sym) => openInstrumentInChart(sym, 'live')}
         />
       )}
 
@@ -1690,13 +1712,14 @@ export default function App() {
           </div>
         )}
 
-        {/* Slim 6-Tab Bottom Navigation: Watchlist | Chart | Explore | Journal | Backtest | Profile */}
-        <nav className="h-[26px] grid grid-cols-7 bg-[#0b0e14] border-t border-[#19202e] text-[10px] font-medium">
+        {/* Slim 8-Tab Bottom Navigation: Watchlist | Chart | Explore | News | Journal | Calendar | Backtest | Profile */}
+        <nav className="h-[26px] grid grid-cols-8 bg-[#0b0e14] border-t border-[#19202e] text-[10px] font-medium">
           {(
             [
               ['watchlist', 'Watchlist', <List size={12} />],
               ['chart', 'Chart', <LineChart size={12} />],
               ['explore', 'Explore', <Compass size={12} />],
+              ['news', 'News', <Newspaper size={12} />],
               ['journal', 'Journal', <BookOpen size={12} />],
               ['calendar', 'Calendar', <CalendarDays size={12} />],
               ['backtest', 'Backtest', <FlaskConical size={12} />],

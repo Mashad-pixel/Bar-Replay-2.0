@@ -1,3 +1,5 @@
+from datetime import datetime, timezone
+from email.utils import parsedate_to_datetime
 import html
 import re
 import threading
@@ -12,6 +14,7 @@ RSS_FEEDS: List[Dict[str, str]] = [
     {"source": "Yahoo Finance", "category": "Markets", "url": "https://feeds.finance.yahoo.com/rss/2.0/headline?s=GC=F,CL=F,EURUSD=X,GBPUSD=X,JPY=X&region=US&lang=en-US"},
     {"source": "FXStreet", "category": "Forex", "url": "https://www.fxstreet.com/rss/news"},
     {"source": "Investing.com", "category": "Commodities", "url": "https://www.investing.com/rss/news_11.rss"},
+    {"source": "Investing.com FX", "category": "Forex", "url": "https://www.investing.com/rss/news_1.rss"},
 ]
 
 
@@ -22,13 +25,26 @@ def _clean_text(raw: str) -> str:
     return txt
 
 
+def _parse_pub_ts(pub_date: str) -> float:
+    if not pub_date:
+        return 0.0
+    try:
+        dt = parsedate_to_datetime(pub_date)
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=timezone.utc)
+        return dt.timestamp()
+    except Exception:
+        return 0.0
+
+
 class LiveNewsService:
     """
     Zero-API-key live trading news aggregator with short TTL caching.
-    Reads public RSS feeds for Forex, Gold/Silver, Crude Oil, and macro markets.
+    Reads public RSS feeds for Forex, Gold/Silver, Crude Oil, and macro markets,
+    sorts newest-first, and flags items published today (UTC).
     """
 
-    def __init__(self, cache_ttl_sec: float = 180.0, http_timeout: float = 5.0):
+    def __init__(self, cache_ttl_sec: float = 120.0, http_timeout: float = 5.0):
         self.cache_ttl_sec = cache_ttl_sec
         self.http_timeout = http_timeout
         self._lock = threading.Lock()
@@ -45,14 +61,20 @@ class LiveNewsService:
 
     def _parse_rss(self, xml_bytes: bytes, source: str, default_category: str) -> List[dict]:
         items: List[dict] = []
+        today_utc = datetime.now(timezone.utc).date()
         root = ET.fromstring(xml_bytes)
-        for node in root.findall(".//item")[:10]:
+        for node in root.findall(".//item")[:14]:
             title = _clean_text(node.findtext("title") or "")
             link = _clean_text(node.findtext("link") or "")
             desc = _clean_text(node.findtext("description") or "")
             pub_date = _clean_text(node.findtext("pubDate") or "")
             if not title:
                 continue
+            pub_ts = _parse_pub_ts(pub_date)
+            is_today = False
+            if pub_ts > 0:
+                is_today = datetime.fromtimestamp(pub_ts, tz=timezone.utc).date() == today_utc
+
             low = f"{title} {desc}".lower()
             category = default_category
             symbol = None
@@ -80,16 +102,24 @@ class LiveNewsService:
             items.append({
                 "id": f"{source}:{abs(hash(title))}",
                 "title": title,
-                "summary": desc[:220] + ("..." if len(desc) > 220 else ""),
+                "summary": desc[:240] + ("..." if len(desc) > 240 else ""),
                 "url": link,
                 "source": source,
                 "category": category,
                 "symbol": symbol,
                 "published_at": pub_date,
+                "published_ts": int(pub_ts),
+                "is_today": is_today,
             })
         return items
 
-    def get_headlines(self, limit: int = 16, symbol: Optional[str] = None, force: bool = False) -> List[dict]:
+    def get_headlines(
+        self,
+        limit: int = 24,
+        symbol: Optional[str] = None,
+        today_only: bool = False,
+        force: bool = False,
+    ) -> List[dict]:
         now = time.monotonic()
         with self._lock:
             cached = list(self._cache)
@@ -112,22 +142,26 @@ class LiveNewsService:
                     continue
 
             if collected:
+                collected.sort(key=lambda x: x.get("published_ts", 0), reverse=True)
                 with self._lock:
-                    self._cache = collected[:40]
+                    self._cache = collected[:60]
                     self._fetched_at = now
                     cached = list(self._cache)
             elif not cached:
-                # Graceful offline fallback so UI/Orb never crashes when RSS is blocked
                 cached = []
 
         results = cached
+        if today_only:
+            todays = [x for x in results if x.get("is_today")]
+            if todays:
+                results = todays
         if symbol:
             sym_up = symbol.strip().upper()
             filtered = [x for x in results if (x.get("symbol") or "").upper() == sym_up]
             if filtered:
                 results = filtered
 
-        return results[: max(1, min(40, int(limit)))]
+        return results[: max(1, min(60, int(limit)))]
 
 
 live_news = LiveNewsService()

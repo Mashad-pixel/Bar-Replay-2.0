@@ -160,9 +160,9 @@ export const api = {
   },
   listInstruments: () => req<InstrumentSpec[]>('/api/instruments'),
   listLiveMarkets: () => req<{ tickers: MarketTickerSnapshot[] }>('/api/markets/live'),
-  listLiveNews: (limit = 16, symbol?: string) =>
+  listLiveNews: (limit = 24, symbol?: string, todayOnly = false, force = false) =>
     req<{ items: LiveNewsItem[] }>(
-      `/api/news/live?limit=${limit}${symbol ? `&symbol=${encodeURIComponent(symbol)}` : ''}`
+      `/api/news/live?limit=${limit}${symbol ? `&symbol=${encodeURIComponent(symbol)}` : ''}${todayOnly ? '&today_only=true' : ''}${force ? '&force=true' : ''}`
     ),
   getRiskAttribution: (lookback = 200) => req<RiskAttributionPayload>(`/api/risk/attribution?lookback=${lookback}`),
   getRiskAlerts: (lookback = 200) => req<RiskAlertsPayload>(`/api/risk/alerts?lookback=${lookback}`),
