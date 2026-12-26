@@ -16,6 +16,11 @@ from ..analytics.performance import compute_performance_analytics
 D = lambda x: Decimal(str(x))
 
 
+# Exit reasons that pay spread + slippage when apply_exit_costs=True. Live replay passes
+# apply_exit_costs=False for stops/targets, so it never reaches these.
+COSTED_EXIT_REASONS = frozenset({"SIGNAL_EXIT", "END_OF_BACKTEST", "STOP_LOSS"})
+
+
 def validate_protective_levels(
     direction: str,
     reference: Decimal,
@@ -60,13 +65,24 @@ class PaperTradingEngine:
         initial_capital: Decimal = Decimal("100000"),
         account_name: str = "Primary Replay Account",
         slippage_bps: Decimal = Decimal("1"),
+        commission_rate: Optional[Decimal] = None,
+        realistic_exits: bool = False,
     ):
         self.account = TradingAccount(initial_capital=D(initial_capital), name=account_name)
         self.slippage_bps: Decimal = D(slippage_bps)
+        # Optional per-side commission override (fraction of notional). None = instrument default.
+        self.commission_rate_override: Optional[Decimal] = D(commission_rate) if commission_rate is not None else None
+        # Backtests: stops gap-fill at the open and pay adverse slippage; targets fill at the level or better.
+        self.realistic_exits: bool = bool(realistic_exits)
         self.positions: List[OpenPosition] = []
         self.pending_orders: List[PendingOrder] = []
         self.cancelled_orders: List[PendingOrder] = []
         self.trades: List[TradeRecord] = []
+
+    def _commission_rate(self, spec) -> Decimal:
+        if self.commission_rate_override is not None:
+            return self.commission_rate_override
+        return D(spec.commission_rate)
 
     def used_margin(self) -> Decimal:
         return sum((p.margin_used for p in self.positions), Decimal("0"))
@@ -135,7 +151,7 @@ class PaperTradingEngine:
         margin_usd, notional_usd, base_units, lots = resolve_position_sizing(
             spec, fill_price, D(leverage), sizing_mode, D(size_value)
         )
-        opening_fee = round_money(notional_usd * D(spec.commission_rate))
+        opening_fee = round_money(notional_usd * self._commission_rate(spec))
         spread_cost = round_money(half_spread * base_units / (fill_price if spec.quote_currency != "USD" else Decimal("1")))
         slip_cost = round_money(slip * base_units / (fill_price if spec.quote_currency != "USD" else Decimal("1")))
 
@@ -415,7 +431,7 @@ class PaperTradingEngine:
         spec = get_instrument(symbol)
         fill_price, half_spread, slip = apply_execution_costs(spec, direction, exec_price, self.slippage_bps, is_entry=True)
         margin_usd, notional_usd, base_units, lots = resolve_position_sizing(spec, fill_price, leverage, sizing_mode, size_value)
-        opening_fee = round_money(notional_usd * D(spec.commission_rate))
+        opening_fee = round_money(notional_usd * self._commission_rate(spec))
 
         mp_map = dict(mark_prices or {})
         mp_map[symbol] = exec_price
@@ -540,7 +556,7 @@ class PaperTradingEngine:
             raise ValueError("close_fraction must be in (0, 1]")
 
         spec = get_instrument(pos.symbol)
-        if apply_exit_costs and reason == "MANUAL":
+        if apply_exit_costs and (reason == "MANUAL" or reason in COSTED_EXIT_REASONS):
             exit_price, half_spread, slip = apply_execution_costs(spec, pos.direction, D(exit_mark_price), self.slippage_bps, is_entry=False)
         else:
             exit_price = D(exit_mark_price)
@@ -556,7 +572,7 @@ class PaperTradingEngine:
 
         gross_pnl = compute_gross_pnl_usd(spec, pos.direction, pos.entry_price, exit_price, close_units)
         close_notional = close_margin * pos.leverage
-        closing_fee = round_money(close_notional * D(spec.commission_rate))
+        closing_fee = round_money(close_notional * self._commission_rate(spec))
         if "LIQUIDATION" in reason:
             closing_fee = round_money(closing_fee + close_margin * Decimal("0.005"))
 
@@ -684,6 +700,7 @@ class PaperTradingEngine:
         high_d = D(bar["high"])
         low_d = D(bar["low"])
         close_d = D(bar["close"])
+        open_d = D(bar.get("open", bar["close"]))
         ts = int(bar["time"])
         mark_prices[symbol] = close_d
 
@@ -734,9 +751,12 @@ class PaperTradingEngine:
                 if (pos.direction == "LONG" and low_d <= pos.stop_loss) or (
                     pos.direction == "SHORT" and high_d >= pos.stop_loss
                 ):
-                    closed.append(
-                        self.close_position(pos.position_id, pos.stop_loss, ts, "STOP_LOSS", session_id=session_id, update_interval=update_interval, apply_exit_costs=False)
-                    )
+                    if self.realistic_exits:
+                        closed.append(self._realistic_stop_exit(pos, open_d, ts, session_id, update_interval))
+                    else:
+                        closed.append(
+                            self.close_position(pos.position_id, pos.stop_loss, ts, "STOP_LOSS", session_id=session_id, update_interval=update_interval, apply_exit_costs=False)
+                        )
                     continue
 
             # Multiple SL bracket levels (checked before TP for conservative priority)
@@ -772,9 +792,17 @@ class PaperTradingEngine:
                 if (pos.direction == "LONG" and high_d >= pos.take_profit) or (
                     pos.direction == "SHORT" and low_d <= pos.take_profit
                 ):
-                    closed.append(
-                        self.close_position(pos.position_id, pos.take_profit, ts, "TAKE_PROFIT", session_id=session_id, update_interval=update_interval, apply_exit_costs=False)
-                    )
+                    if self.realistic_exits:
+                        # Limit-style exit: fills at the level, or at the open if the bar gapped through it.
+                        gapped = (pos.direction == "LONG" and open_d > pos.take_profit) or (pos.direction == "SHORT" and open_d < pos.take_profit)
+                        fill_px = open_d if gapped else pos.take_profit
+                        closed.append(
+                            self.close_position(pos.position_id, fill_px, ts, "TAKE_PROFIT", session_id=session_id, update_interval=update_interval, apply_exit_costs=False)
+                        )
+                    else:
+                        closed.append(
+                            self.close_position(pos.position_id, pos.take_profit, ts, "TAKE_PROFIT", session_id=session_id, update_interval=update_interval, apply_exit_costs=False)
+                        )
                     continue
 
             # Position survived current bar -> advance trailing stop for subsequent bars
@@ -794,6 +822,14 @@ class PaperTradingEngine:
                         self.close_position(p.position_id, exit_px, ts, "SIMULATED_CROSS_LIQUIDATION", session_id=session_id, update_interval=update_interval, apply_exit_costs=False)
                     )
         return closed
+
+    def _realistic_stop_exit(self, pos, open_d: Decimal, ts: int, session_id: str, update_interval: str) -> TradeRecord:
+        """Stop-market exit: a bar that opens through the stop fills at the open (worse than the stop),
+        otherwise at the stop. Adverse slippage and spread are then applied to the fill."""
+        stop = pos.stop_loss
+        gapped = (pos.direction == "LONG" and open_d < stop) or (pos.direction == "SHORT" and open_d > stop)
+        base = open_d if gapped else stop
+        return self.close_position(pos.position_id, base, ts, "STOP_LOSS", session_id=session_id, update_interval=update_interval, apply_exit_costs=True)
 
     def rewind_to(self, cursor_ts: int) -> dict:
         """

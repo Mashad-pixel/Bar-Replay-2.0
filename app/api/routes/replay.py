@@ -3,7 +3,9 @@ from typing import Any, Dict, List
 from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import Response
 from ...schemas.requests import LiveStartReq, ReplayStartReq, SyncChartsReq
-from ..dependencies import get_engine, resolve_uid
+from ...indicators.custom_signal import CUSTOM_SIGNAL_NAME, CustomSignalError, validate_signal_config
+from ...price_alerts.runtime import evaluate_for_user
+from ..dependencies import alert_service, get_engine, resolve_uid
 
 router = APIRouter(prefix="/api/replay", tags=["replay"])
 
@@ -56,7 +58,10 @@ def pause_replay(delta: bool = Query(False), uid: str = Depends(resolve_uid)):
 @router.post("/step-forward")
 def step_forward(delta: bool = Query(False), uid: str = Depends(resolve_uid)):
     try:
-        return _fast_json(get_engine(uid).step_forward(delta_only=delta))
+        eng = get_engine(uid)
+        payload = eng.step_forward(delta_only=delta)
+        payload["alert_events"] = evaluate_for_user(alert_service, uid, eng)
+        return _fast_json(payload)
     except Exception as exc:
         raise HTTPException(status_code=400, detail=str(exc))
 
@@ -101,7 +106,16 @@ def set_speed(speed: float = Query(..., gt=0, le=200), delta: bool = Query(False
 @router.post("/indicators")
 def set_indicators(configs: List[Dict[str, Any]], uid: str = Depends(resolve_uid)):
     eng = get_engine(uid)
-    eng.active_indicators = configs
+    cleaned = []
+    for cfg in configs:
+        if str(cfg.get("name", "")).strip().upper() == CUSTOM_SIGNAL_NAME:
+            try:
+                normalized = validate_signal_config((cfg.get("params") or {}).get("config"))
+            except CustomSignalError as exc:
+                raise HTTPException(status_code=400, detail=f"Custom indicator rejected: {exc}")
+            cfg = {**cfg, "name": CUSTOM_SIGNAL_NAME, "params": {"config": normalized, "label": normalized["name"]}}
+        cleaned.append(cfg)
+    eng.active_indicators = cleaned
     return _fast_json(eng.get_state_payload())
 
 
@@ -130,6 +144,9 @@ def start_live_chart(req: LiveStartReq, uid: str = Depends(resolve_uid)):
 @router.post("/live/poll")
 def poll_live_chart(delta: bool = Query(True), uid: str = Depends(resolve_uid)):
     try:
-        return _fast_json(get_engine(uid).poll_live(delta_only=delta))
+        eng = get_engine(uid)
+        payload = eng.poll_live(delta_only=delta)
+        payload["alert_events"] = evaluate_for_user(alert_service, uid, eng)
+        return _fast_json(payload)
     except Exception as exc:
         raise HTTPException(status_code=400, detail=str(exc))

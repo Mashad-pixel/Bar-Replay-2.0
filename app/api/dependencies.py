@@ -5,13 +5,17 @@ from typing import Dict, Optional
 from fastapi import Header, HTTPException
 from ..core.config import REQUIRE_AUTH
 from ..database.repository import Repository
+from ..price_alerts.service import AlertService
 from ..market_data.data_provider import MarketDataStore
 from ..replay.replay_engine import ReplayEngine
 
 log = logging.getLogger("replaydesk.persistence")
 
-store = MarketDataStore()
+# Ten instruments at roughly 15 MB each. Multi-chart panes and comparisons can touch several at once,
+# and a smaller cache would reload parquet files on every replay tick.
+store = MarketDataStore(max_cached=10)
 repo = Repository()
+alert_service = AlertService(repo)
 _engines: Dict[str, ReplayEngine] = {}
 _last_saved: Dict[str, str] = {}
 

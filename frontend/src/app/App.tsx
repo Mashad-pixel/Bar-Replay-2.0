@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
-  Activity, BookOpen, ChevronDown, ChevronUp, Compass, Eye, EyeOff,
-  LineChart, List, MoreHorizontal, PenTool, Plus, Redo2, Save, Undo2, User, X,
+  Activity, BookOpen, ChevronDown, ChevronUp, Compass, Eye, EyeOff, FlaskConical,
+  CalendarDays, LineChart, List, MoreHorizontal, PenTool, Plus, Redo2, Save, Undo2, User, X,
 } from 'lucide-react';
 import { api, mergeReplayState } from '../services/api/client';
 import { CandlestickChart } from '../features/chart/components/CandlestickChart';
@@ -12,8 +12,23 @@ import { WatchlistView } from '../features/watchlist/components/WatchlistView';
 import { ExploreView } from '../features/explore/components/ExploreView';
 import { JournalView } from '../features/journal/components/JournalView';
 import { ProfileView } from '../features/profile/components/ProfileView';
+import { BacktestView } from '../features/backtest/components/BacktestView';
 import { BottomWorkspaceDock, DockTab } from '../components/panels/BottomWorkspaceDock';
+import type { AlertEvent, CustomSignalConfig, SavedCustomIndicator } from '../types/phase3';
+import { AlertCenter } from '../features/alerts/components/AlertCenter';
+import { TradingCalendarView } from '../features/calendar/components/TradingCalendarView';
+import { VolumeAnalysisPanel } from '../features/volume/components/VolumeAnalysisPanel';
+import { CustomIndicatorBuilder } from '../features/indicators/components/CustomIndicatorBuilder';
+import { configKey } from '../features/phase3/utils/logic';
+import { MultiChartWorkspace } from '../features/workspace/components/MultiChartWorkspace';
+import { WorkspaceToolbar } from '../features/workspace/components/WorkspaceToolbar';
+import { ComparePanel } from '../features/workspace/components/ComparePanel';
+import { useWorkspaceStore } from '../features/workspace/hooks/useWorkspaceStore';
+import { defaultWorkspace } from '../features/workspace/state/workspaceState';
+import type { LayoutId, WorkspacePane, WorkspaceState } from '../types/workspace';
 import { SettingsModal } from '../components/modals/SettingsModal';
+import { VoiceOrbAssistant } from '../components/voice/VoiceOrbAssistant';
+import type { VoiceActionResult } from '../lib/voiceAssistant';
 import {
   ChartDrawing, ChartType, DrawingTool, IndicatorConfig, InstrumentSpec,
   ReplayStatePayload, Timeframe, UpdateInterval,
@@ -31,7 +46,7 @@ const DEFAULT_PARAMS: Record<string, Record<string, number>> = {
   FIBONACCI: { period: 50 }, DONCHIAN: { period: 20 }, SUPERTREND: { period: 10, mult: 3 },
 };
 
-type MainView = 'watchlist' | 'chart' | 'explore' | 'journal' | 'profile';
+type MainView = 'watchlist' | 'chart' | 'explore' | 'journal' | 'calendar' | 'backtest' | 'profile';
 
 const SAVED_DRAWINGS_KEY = (sym: string) => `replaydesk_saved_drawings:${sym}`;
 
@@ -73,6 +88,9 @@ export default function App() {
   const [updateInterval, setUpdateInterval] = useState<UpdateInterval>('SAME_AS_TF');
   const [speed, setSpeed] = useState(1);
   const [chartType, setChartType] = useState<ChartType>('CANDLES');
+  const ws = useWorkspaceStore({ symbol: 'XAU/USD', timeframe: '15m' });
+  const [compareOpen, setCompareOpen] = useState(false);
+  const mirrorPaused = useRef(false);
 
   const [state, setState] = useState<ReplayStatePayload>({ candles: [] });
   const [drawings, setDrawings] = useState<ChartDrawing[]>([]);
@@ -84,6 +102,9 @@ export default function App() {
 
   const [supportedInds, setSupportedInds] = useState<string[]>([]);
   const [activeIndicators, setActiveIndicators] = useState<IndicatorConfig[]>([]);
+  // Custom signal configurations applied to the chart. Sent alongside the built-in indicators.
+  const [customSignals, setCustomSignals] = useState<SavedCustomIndicator[]>([]);
+  const customSignalsRef = useRef<SavedCustomIndicator[]>([]);
   const [moreMenuOpen, setMoreMenuOpen] = useState(false);
 
   const [cutMode, setCutMode] = useState(false);
@@ -141,17 +162,18 @@ export default function App() {
   }, [infoMsg]);
 
   const initReplay = useCallback(
-    async (sym: string, mode: 'DATE_TIME' | 'FIRST_DAY' | 'RANDOM_BAR' | 'SELECT_BAR' | 'LATEST' = 'DATE_TIME', startTs?: number) => {
+    async (sym: string, mode: 'DATE_TIME' | 'FIRST_DAY' | 'RANDOM_BAR' | 'SELECT_BAR' | 'LATEST' = 'DATE_TIME', startTs?: number, tfOverride?: Timeframe) => {
       try {
         setErrorMsg(null);
         setLiveMode(false);
-        const effWin = (timeframe === '1m' || timeframe === '5m') && ['1Y', '2Y', '3Y'].includes(rangeWindow) ? '6M' : rangeWindow;
+        const tf = tfOverride ?? timeframe;
+        const effWin = (tf === '1m' || tf === '5m') && ['1Y', '2Y', '3Y'].includes(rangeWindow) ? '6M' : rangeWindow;
         const res = await api.startReplay({
           symbol: sym,
           mode,
           start_ts: startTs,
           range_window: effWin,
-          timeframe,
+          timeframe: tf,
           update_interval: updateInterval,
           speed,
           reset_account: false,
@@ -200,9 +222,20 @@ export default function App() {
           setUpdateInterval(clk.replay_update_interval);
           setSpeed(clk.playback_speed);
           setState(saved);
+          const restoredCustoms = ((saved.indicators ?? []) as unknown as { name: string; params?: { config?: CustomSignalConfig } }[])
+            .filter((ind) => ind.name === 'CUSTOM_SIGNAL' && ind.params?.config)
+            .map((ind) => ({
+              id: `restored-${configKey(ind.params!.config!)}`,
+              name: ind.params!.config!.name,
+              config: ind.params!.config!,
+              created_at: 0,
+              updated_at: 0,
+            }));
+          customSignalsRef.current = restoredCustoms;
+          setCustomSignals(restoredCustoms);
           if (saved.indicators && saved.indicators.length > 0) {
             setActiveIndicators(
-              saved.indicators.map((ind, idx) => ({
+              saved.indicators.filter((ind) => ind.name !== 'CUSTOM_SIGNAL').map((ind, idx) => ({
                 id: `IND-RESTORED-${idx}-${ind.name}`,
                 name: ind.name,
                 params: ind.params || { ...(DEFAULT_PARAMS[ind.name] || {}) },
@@ -285,11 +318,22 @@ export default function App() {
         setSettingsOpen(false);
         setShowTfMenu(false);
         setMoreMenuOpen(false);
+        setCompareOpen(false);
       }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   }, [isPlaying, liveMode, applyState]);
+
+  // Single-chart layout: the legacy chart is the source of truth, and pane 1 mirrors it.
+  useEffect(() => {
+    if (ws.state.layout !== '1' || !ws.hydrated || mirrorPaused.current) return;
+    const p = ws.state.panes[0];
+    if (!p) return;
+    const nextInds = activeIndicators.map((c) => ({ id: c.id, name: c.name, params: c.params, visible: c.visible }));
+    const same = p.symbol === symbol && p.timeframe === timeframe && p.chart_type === chartType && JSON.stringify(p.indicators) === JSON.stringify(nextInds);
+    if (!same) ws.dispatch({ type: 'update_pane', paneId: p.id, patch: { symbol, timeframe, chart_type: chartType, indicators: nextInds } });
+  }, [ws.state.layout, ws.hydrated, symbol, timeframe, chartType, activeIndicators]);
 
   const drawingsUnsaved = () => JSON.stringify(drawings) !== JSON.stringify(loadSavedDrawings(symbol));
 
@@ -440,8 +484,49 @@ export default function App() {
 
   const pushIndicators = async (next: IndicatorConfig[]) => {
     setActiveIndicators(next);
-    setState(await api.setIndicators(next.map((c) => ({ name: c.name, params: c.params, visible: c.visible }))));
+    const payload = [
+      ...next.map((c) => ({ name: c.name, params: c.params, visible: c.visible })),
+      ...customSignalsRef.current.map((s) => ({ name: 'CUSTOM_SIGNAL', params: { config: s.config }, visible: true })),
+    ];
+    setState(await api.setIndicators(payload));
   };
+
+  const setCustomList = (list: SavedCustomIndicator[]) => {
+    customSignalsRef.current = list;
+    setCustomSignals(list);
+  };
+
+  const applyCustomSignal = (saved: SavedCustomIndicator) => {
+    const key = configKey(saved.config);
+    if (customSignalsRef.current.some((x) => configKey(x.config) === key)) return;
+    setCustomList([...customSignalsRef.current, saved]);
+    pushIndicators(activeIndicators).catch((e) => {
+      setCustomList(customSignalsRef.current.filter((x) => configKey(x.config) !== key));
+      setErrorMsg(e instanceof Error ? e.message : 'Could not apply the custom indicator');
+    });
+  };
+
+  const unapplyCustomSignal = (saved: SavedCustomIndicator) => {
+    const key = configKey(saved.config);
+    setCustomList(customSignalsRef.current.filter((x) => configKey(x.config) !== key));
+    pushIndicators(activeIndicators).catch((e) => setErrorMsg(e instanceof Error ? e.message : 'Could not update the chart'));
+  };
+
+  // Price alerts: notifications arrive inside replay step and live poll responses.
+  // Count the ones that land while the Alerts tab is closed, so the tab can show a badge.
+  const [alertFeed, setAlertFeed] = useState<AlertEvent[]>([]);
+  const [newAlerts, setNewAlerts] = useState(0);
+  const dockTabRef = useRef(dockTab);
+  dockTabRef.current = dockTab;
+  useEffect(() => {
+    const incoming = state.alert_events;
+    if (!incoming || incoming.length === 0) return;
+    setAlertFeed((prev) => [...incoming, ...prev].slice(0, 100));
+    setNewAlerts((n) => (dockTabRef.current === 'alerts' ? 0 : n + incoming.length));
+  }, [state.alert_events]);
+  useEffect(() => {
+    if (dockTab === 'alerts') setNewAlerts(0);
+  }, [dockTab]);
 
   const placeQuick = async (direction: 'LONG' | 'SHORT', sl?: number, tp?: number) => {
     try {
@@ -480,6 +565,68 @@ export default function App() {
     else initReplay(sym, 'DATE_TIME');
   };
 
+  // ---- Multi-chart workspace ----
+  // The replay instrument and timeframe belong to the replay session. Panes are independent of it. Returning to
+  // the single chart adopts pane 1. Entering a layout copies the single chart into pane 1 (see the mirror effect).
+  const switchReplayTo = async (sym: string, tf: Timeframe) => {
+    if (sym === symbol && tf === timeframe) return;
+    setErrorMsg(null);
+    setTimeframe(tf);
+    if (liveMode) {
+      setSymbol(sym);
+      await initLive(sym, tf);
+      return;
+    }
+    if (sym === symbol) {
+      const switched = await api.switchTimeframe(tf);
+      setState(switched);
+      if (switched.notice) setInfoMsg(switched.notice);
+      return;
+    }
+    setSymbol(sym);
+    await initReplay(sym, 'DATE_TIME', undefined, tf);
+  };
+
+  const adoptPaneOne = async (p: WorkspacePane) => {
+    setChartType(p.chart_type);
+    await pushIndicators(p.indicators.map((i) => ({ id: i.id || `IND-${Date.now()}-${i.name}`, name: i.name, params: i.params, visible: i.visible })));
+    await switchReplayTo(p.symbol, p.timeframe);
+  };
+
+  const applyWorkspace = async (next: WorkspaceState, keepPrevious: boolean) => {
+    if (!keepPrevious) void api.saveSnapshot('previous', ws.state).catch(() => {});
+    mirrorPaused.current = true;
+    try {
+      ws.dispatch({ type: 'replace', state: next });
+      if (next.layout === '1') await adoptPaneOne(next.panes[0]);
+    } catch (e) {
+      setErrorMsg(e instanceof Error ? e.message : 'Could not apply the workspace');
+    } finally {
+      mirrorPaused.current = false;
+    }
+  };
+
+  const changeLayout = async (next: LayoutId) => {
+    if (next === ws.state.layout) return;
+    mirrorPaused.current = true;
+    try {
+      if (next === '1') await adoptPaneOne(ws.state.panes[0]);
+      ws.dispatch({ type: 'set_layout', layout: next });
+    } catch (e) {
+      setErrorMsg(e instanceof Error ? e.message : 'Could not change the layout');
+    } finally {
+      mirrorPaused.current = false;
+    }
+  };
+
+  const selectBarInPane = async (sym: string, tf: Timeframe, ts: number) => {
+    setCutMode(false);
+    setErrorMsg(null);
+    setTimeframe(tf);
+    setSymbol(sym);
+    await initReplay(sym, 'SELECT_BAR', ts, tf);
+  };
+
   const openDockSection = (tab: DockTab) => {
     setActiveView('chart');
     setDockTab(tab);
@@ -515,6 +662,185 @@ export default function App() {
       await fn();
     } catch (e) {
       setErrorMsg(e instanceof Error ? e.message : 'Operation failed');
+    }
+  };
+
+  const handleVoiceAction = (result: VoiceActionResult) => {
+    const cmd = result.command;
+    if (!cmd) {
+      const p = result.path;
+      if (p === '/journal') setActiveView('journal');
+      else if (p === '/stats' || p === '/analytics') openDockSection('analytics');
+      else if (p === '/watchlist') setActiveView('watchlist');
+      else if (p === '/explore') setActiveView('explore');
+      else if (p === '/calendar') setActiveView('calendar');
+      else if (p === '/backtest') setActiveView('backtest');
+      else if (p === '/profile') setActiveView('profile');
+      else if (p === '/chart') setActiveView('chart');
+      return;
+    }
+
+    switch (cmd.type) {
+      case 'navigate_view':
+        setActiveView(cmd.view);
+        break;
+      case 'open_dock':
+        openDockSection(cmd.tab);
+        break;
+      case 'close_dock':
+        setDockOpen(false);
+        break;
+      case 'open_settings':
+        setSettingsOpen(true);
+        break;
+      case 'open_order_ticket':
+        setActiveView('chart');
+        setOrderOpen(true);
+        break;
+      case 'open_compare':
+        setActiveView('chart');
+        setCompareOpen(true);
+        break;
+      case 'switch_instrument':
+        guardDrawings(() => openInstrumentInChart(cmd.symbol));
+        break;
+      case 'switch_timeframe':
+        setActiveView('chart');
+        void switchReplayTo(symbol, cmd.timeframe).catch((e) =>
+          setErrorMsg(e instanceof Error ? e.message : 'Could not switch timeframe')
+        );
+        break;
+      case 'switch_chart_type':
+        setActiveView('chart');
+        setChartType(cmd.chartType);
+        break;
+      case 'switch_layout':
+        setActiveView('chart');
+        void changeLayout(cmd.layout);
+        break;
+      case 'enter_replay':
+        setActiveView('chart');
+        if (!showReplayBar) {
+          guardDrawings(() => {
+            void enterReplay();
+          });
+        }
+        break;
+      case 'leave_replay':
+        setActiveView('chart');
+        if (showReplayBar) {
+          guardDrawings(() => {
+            void leaveReplay(true);
+          });
+        }
+        break;
+      case 'play_replay':
+        setActiveView('chart');
+        if (!liveMode) {
+          void api
+            .play()
+            .then(applyState)
+            .catch((e) => setErrorMsg(e instanceof Error ? e.message : 'Could not play replay'));
+        }
+        break;
+      case 'pause_replay':
+        setActiveView('chart');
+        if (!liveMode) {
+          void api
+            .pause()
+            .then(applyState)
+            .catch((e) => setErrorMsg(e instanceof Error ? e.message : 'Could not pause replay'));
+        }
+        break;
+      case 'step_forward':
+        setActiveView('chart');
+        if (!liveMode) {
+          void api
+            .stepForward()
+            .then(applyState)
+            .catch((e) => setErrorMsg(e instanceof Error ? e.message : 'Could not step forward'));
+        }
+        break;
+      case 'step_backward':
+        setActiveView('chart');
+        if (!liveMode) {
+          void api
+            .stepBackward()
+            .then(setState)
+            .catch((e) => setErrorMsg(e instanceof Error ? e.message : 'Could not step backward'));
+        }
+        break;
+      case 'set_speed':
+        setActiveView('chart');
+        setSpeed(cmd.speed);
+        void api
+          .setSpeed(cmd.speed)
+          .then(applyState)
+          .catch(() => {});
+        break;
+      case 'toggle_live':
+        setActiveView('chart');
+        if (cmd.enable !== liveMode) {
+          guardDrawings(() => {
+            void toggleLiveChart();
+          });
+        }
+        break;
+      case 'add_indicator':
+        setActiveView('chart');
+        void pushIndicators([
+          ...activeIndicators,
+          {
+            id: `IND-${Date.now()}-${cmd.name}`,
+            name: cmd.name,
+            params: { ...(DEFAULT_PARAMS[cmd.name] || {}) },
+            visible: true,
+          },
+        ]).catch((e) => setErrorMsg(e instanceof Error ? e.message : 'Could not add indicator'));
+        break;
+      case 'apply_core4': {
+        setActiveView('chart');
+        const now = Date.now();
+        const preset: IndicatorConfig[] = cmd.withVwap
+          ? [
+              { id: `IND-${now}-EMA50`, name: 'EMA', params: { period: 50 }, visible: true },
+              { id: `IND-${now + 1}-EMA200`, name: 'EMA', params: { period: 200 }, visible: true },
+              { id: `IND-${now + 2}-VWAP`, name: 'VWAP', params: {}, visible: true },
+              { id: `IND-${now + 3}-ADX14`, name: 'ADX', params: { period: 14 }, visible: true },
+              { id: `IND-${now + 4}-RSI14`, name: 'RSI', params: { period: 14 }, visible: true },
+              { id: `IND-${now + 5}-ATR14`, name: 'ATR', params: { period: 14 }, visible: true },
+            ]
+          : [
+              { id: `IND-${now}-EMA50`, name: 'EMA', params: { period: 50 }, visible: true },
+              { id: `IND-${now + 1}-EMA200`, name: 'EMA', params: { period: 200 }, visible: true },
+              { id: `IND-${now + 2}-ADX14`, name: 'ADX', params: { period: 14 }, visible: true },
+              { id: `IND-${now + 3}-RSI14`, name: 'RSI', params: { period: 14 }, visible: true },
+              { id: `IND-${now + 4}-ATR14`, name: 'ATR', params: { period: 14 }, visible: true },
+            ];
+        void pushIndicators(preset).catch((e) =>
+          setErrorMsg(e instanceof Error ? e.message : 'Could not apply indicator preset')
+        );
+        break;
+      }
+      case 'clear_indicators':
+        setActiveView('chart');
+        void pushIndicators([]).catch((e) =>
+          setErrorMsg(e instanceof Error ? e.message : 'Could not clear indicators')
+        );
+        break;
+      case 'place_quick_order':
+        setActiveView('chart');
+        void placeQuick(cmd.direction);
+        break;
+      case 'close_all_positions':
+        void runAction(async () => {
+          let latest: ReplayStatePayload | null = null;
+          for (const p of state.positions || []) {
+            latest = (await api.closePosition(p.position_id, 1.0)).state;
+          }
+          if (latest) setState(latest);
+        });
+        break;
     }
   };
 
@@ -570,6 +896,18 @@ export default function App() {
         />
       )}
 
+      {activeView === 'calendar' && (
+        <div className="flex-1 min-h-0 flex flex-col">
+          <TradingCalendarView instruments={instruments} />
+        </div>
+      )}
+
+      {activeView === 'backtest' && (
+        <div className="flex-1 min-h-0 flex flex-col">
+          <BacktestView />
+        </div>
+      )}
+
       {activeView === 'profile' && (
         <ProfileView
           analytics={state.analytics}
@@ -586,6 +924,16 @@ export default function App() {
 
       {activeView === 'chart' && (
         <>
+          <WorkspaceToolbar
+            workspace={ws.state}
+            onLayout={(l) => void changeLayout(l)}
+            onToggleSync={(key) => ws.dispatch({ type: 'set_sync', key, value: !ws.state.sync[key], frontierTs: state.clock?.current_ts ?? null })}
+            onCompare={() => setCompareOpen(true)}
+            onApply={(w, keep) => void applyWorkspace(w, keep)}
+            onBuiltInDefault={() => defaultWorkspace(symbol, timeframe)}
+            replayInstrument={symbol}
+            modeBadge={liveMode ? { label: liveQuote?.market_open === false ? 'LIVE (MKT CLOSED)' : 'LIVE', tone: 'live' } : showReplayBar ? { label: state.clock?.status === 'COMPLETED' ? 'COMPLETED' : 'REPLAY', tone: state.clock?.status === 'COMPLETED' ? 'done' : 'replay' } : null}
+          />
           <div className="relative flex-1 flex flex-col min-h-0 min-w-0 bg-[#0c0f14]">
             {/* Top-Left Transparent Header Overlay */}
             {showReplayBar && (
@@ -638,7 +986,7 @@ export default function App() {
                 onClose={() => guardDrawings(() => leaveReplay(true))}
               />
             )}
-            <div className={`absolute ${showReplayBar ? 'top-9' : 'top-2'} left-2.5 z-20 pointer-events-auto`}>
+            {ws.state.layout === '1' && (<div className={`absolute ${showReplayBar ? 'top-9' : 'top-2'} left-2.5 z-20 pointer-events-auto`}>
               <div className="flex items-center gap-1.5">
                 <span className="w-4 h-4 rounded-full bg-[#e6b839] text-[#0c0f14] font-black text-[9px] flex items-center justify-center">
                   {symbol.slice(0, 2)}
@@ -685,7 +1033,7 @@ export default function App() {
                   )}
                 </div>
               )}
-            </div>
+            </div>)}
 
             {savePrompt && (
               <div className="fixed inset-0 z-[60] flex items-center justify-center bg-black/60">
@@ -863,6 +1211,7 @@ export default function App() {
               </div>
             )}
 
+            {ws.state.layout === '1' ? (
             <CandlestickChart
               candles={state.candles || []}
               indicators={state.indicators || []}
@@ -896,6 +1245,31 @@ export default function App() {
               onClosePosition={(posId) => runAction(async () => setState((await api.closePosition(posId, 1.0)).state))}
               onExecuteFromTool={(dir, sl, tp) => placeQuick(dir, sl, tp)}
             />
+            ) : (
+            <MultiChartWorkspace
+              workspace={ws.state}
+              dispatch={ws.dispatch}
+              instruments={instruments}
+              supportedIndicators={supportedInds}
+              indicatorDefaults={DEFAULT_PARAMS}
+              frontierTs={state.clock?.current_ts ?? null}
+              refreshKey={`${state.clock?.current_ts ?? ''}|${state.live_quote?.timestamp ?? ''}|${state.clock?.status ?? ''}`}
+              enabled={ws.hydrated}
+              cutMode={cutMode}
+              activeTool={activeTool}
+              accountBalance={acc?.current_balance ?? 100000}
+              positions={state.positions || []}
+              onSelectStartBar={(sym, tf, ts) => void selectBarInPane(sym, tf, ts)}
+              onDrawingAdded={() => setActiveTool('cursor')}
+              onExecuteFromTool={(dir, sl, tp) => placeQuick(dir, sl, tp)}
+              onModifyPosition={(posId, body) => runAction(async () => setState(await api.modifyPosition(posId, body)))}
+              onClosePosition={(posId) => runAction(async () => setState((await api.closePosition(posId, 1.0)).state))}
+            />
+            )}
+
+            {compareOpen && (
+              <ComparePanel instruments={instruments} defaultTimeframe={timeframe} onClose={() => setCompareOpen(false)} />
+            )}
 
             <OrderTicketDrawer
               open={orderOpen}
@@ -927,6 +1301,16 @@ export default function App() {
               activeSymbol={symbol}
               activeSessionId={state.clock?.session_id}
               activeReplayTs={state.clock?.current_ts}
+              extraTabs={[
+                { id: 'alerts', label: newAlerts > 0 ? `Alerts (${newAlerts} new)` : 'Alerts' },
+                { id: 'volume', label: 'Volume' },
+                { id: 'indicators', label: `Indicators (${customSignals.length} on chart)` },
+              ]}
+              extraPanels={{
+                alerts: <AlertCenter symbol={symbol} timeframe={timeframe} instruments={instruments} liveEvents={alertFeed} />,
+                volume: <VolumeAnalysisPanel symbol={symbol} timeframe={timeframe} />,
+                indicators: <CustomIndicatorBuilder appliedKeys={customSignals.map((x) => configKey(x.config))} onApply={applyCustomSignal} onUnapply={unapplyCustomSignal} />,
+              }}
               onToggleOpen={() => setDockOpen(false)}
               onSelectTab={setDockTab}
               onModifyPosition={(id, b) => runAction(async () => setState(await api.modifyPosition(id, b)))}
@@ -980,7 +1364,7 @@ export default function App() {
                 ))}
               </select>
 
-              <div className="relative">
+              {ws.state.layout === '1' && (<div className="relative">
                 <button
                   onClick={() => setShowTfMenu((v) => !v)}
                   className="h-6 px-1.5 rounded bg-[#171d2a] hover:bg-[#1f2738] border border-[#242e42] font-semibold text-[11px] text-[#e2e8f0]"
@@ -1011,7 +1395,7 @@ export default function App() {
                     ))}
                   </div>
                 )}
-              </div>
+              </div>)}
 
               <button
                 onClick={() => setShowFavPill((v) => !v)}
@@ -1050,14 +1434,15 @@ export default function App() {
                 Pos{(state.positions?.length ?? 0) > 0 ? ` (${state.positions!.length})` : ''}
               </button>
 
-              <button
+              {ws.state.layout === '1' && (<button
                 onClick={() => setMoreMenuOpen((v) => !v)}
                 className={`w-6 h-6 rounded flex items-center justify-center ${moreMenuOpen ? 'bg-[#1e2636] text-[#5b8cff]' : 'text-[#94a3b8] hover:bg-[#1a2130] hover:text-white'}`}
                 title="Indicators & Chart Settings"
               >
                 <MoreHorizontal size={13} />
-              </button>
+              </button>)}
 
+              {ws.state.layout === '1' && (<>
               <button
                 onClick={() => {
                   writeSavedDrawings(symbol, drawings);
@@ -1095,6 +1480,7 @@ export default function App() {
               >
                 <Redo2 size={12} />
               </button>
+              </>)}
             </div>
 
             {/* Right Cluster: Compact Quick Sell / Lots|Units Size / Buy / Ticket */}
@@ -1154,14 +1540,16 @@ export default function App() {
           </div>
         )}
 
-        {/* Slim 5-Tab Bottom Navigation: Watchlist | Chart | Explore | Journal | Profile */}
-        <nav className="h-[26px] grid grid-cols-5 bg-[#0b0e14] border-t border-[#19202e] text-[10px] font-medium">
+        {/* Slim 6-Tab Bottom Navigation: Watchlist | Chart | Explore | Journal | Backtest | Profile */}
+        <nav className="h-[26px] grid grid-cols-7 bg-[#0b0e14] border-t border-[#19202e] text-[10px] font-medium">
           {(
             [
               ['watchlist', 'Watchlist', <List size={12} />],
               ['chart', 'Chart', <LineChart size={12} />],
               ['explore', 'Explore', <Compass size={12} />],
               ['journal', 'Journal', <BookOpen size={12} />],
+              ['calendar', 'Calendar', <CalendarDays size={12} />],
+              ['backtest', 'Backtest', <FlaskConical size={12} />],
               ['profile', 'Profile', <User size={12} />],
             ] as const
           ).map(([id, label, icon]) => (
@@ -1178,6 +1566,38 @@ export default function App() {
           ))}
         </nav>
       </div>
+
+      <VoiceOrbAssistant
+        context={{
+          activeView,
+          dockOpen,
+          dockTab,
+          symbol,
+          displayName: spec?.display_name,
+          precision,
+          timeframe,
+          chartType,
+          layout: ws.state.layout,
+          liveMode,
+          replayActive: showReplayBar && !liveMode,
+          isPlaying,
+          speed,
+          currentPrice: price,
+          bid,
+          ask,
+          positions: state.positions || [],
+          pendingOrders: state.pending_orders || [],
+          trades: state.trades || [],
+          analytics: state.analytics,
+          instruments,
+          activeIndicators,
+          supportedIndicators: supportedInds,
+          sessionsCount: sessions.length,
+          notesCount: notes.length,
+          unreadAlertsCount: newAlerts,
+        }}
+        onExecuteResult={handleVoiceAction}
+      />
 
       <SettingsModal
         open={settingsOpen}

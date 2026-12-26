@@ -20,6 +20,9 @@ def compute_indicator(candles: List[Dict[str, Any]], name: str, params: Dict[str
     ind = name.strip().upper()
     if not candles:
         return {"name": ind, "params": params, "visible": visible, "pane": "overlay", "series": {}}
+    if ind == "CUSTOM_SIGNAL":
+        from .custom_signal import compute_custom_signal
+        return compute_custom_signal(candles, params, visible)
 
     df = pd.DataFrame(candles)
     times = df["time"].to_numpy(dtype=np.int64)

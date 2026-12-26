@@ -1,0 +1,1316 @@
+<!DOCTYPE html>
+<html lang="en" class="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>SHDR-06 — Orbkit WebGL Shader Preview</title>
+  <script src="https://cdn.tailwindcss.com/3.4.17"></script>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet" />
+  <script>
+    tailwind.config = {
+      darkMode: 'class',
+      theme: {
+        extend: {
+          fontFamily: {
+            sans: ['Inter', 'system-ui', 'sans-serif'],
+            mono: ['JetBrains Mono', 'ui-monospace', 'monospace'],
+          },
+        },
+      },
+    };
+  </script>
+  <style>
+    * { box-sizing: border-box; }
+    html, body { height: 100%; margin: 0; font-family: 'Inter', system-ui, sans-serif; }
+
+    /* Custom range slider */
+    input[type="range"].orb-slider {
+      -webkit-appearance: none;
+      appearance: none;
+      width: 100%;
+      height: 5px;
+      border-radius: 999px;
+      background: rgba(148, 163, 184, 0.25);
+      outline: none;
+      cursor: pointer;
+    }
+    input[type="range"].orb-slider::-webkit-slider-thumb {
+      -webkit-appearance: none;
+      appearance: none;
+      width: 14px;
+      height: 14px;
+      border-radius: 50%;
+      background: #f8fafc;
+      border: 2px solid #3b82f6;
+      box-shadow: 0 1px 4px rgba(0, 0, 0, 0.4);
+      transition: transform 0.12s ease;
+    }
+    input[type="range"].orb-slider::-webkit-slider-thumb:hover {
+      transform: scale(1.15);
+    }
+    input[type="range"].orb-slider::-moz-range-thumb {
+      width: 14px;
+      height: 14px;
+      border-radius: 50%;
+      background: #f8fafc;
+      border: 2px solid #3b82f6;
+      box-shadow: 0 1px 4px rgba(0, 0, 0, 0.4);
+    }
+
+    /* Stage subtle dot grid */
+    .stage-bg-dark {
+      background-color: #09090b;
+      background-image: radial-gradient(rgba(255, 255, 255, 0.07) 1px, transparent 1px);
+      background-size: 24px 24px;
+    }
+    .stage-bg-midnight {
+      background: radial-gradient(circle at 50% 45%, #131c31 0%, #070b14 75%);
+    }
+    .stage-bg-slate {
+      background-color: #18181b;
+      background-image: linear-gradient(rgba(255,255,255,0.03) 1px, transparent 1px),
+                        linear-gradient(90deg, rgba(255,255,255,0.03) 1px, transparent 1px);
+      background-size: 32px 32px;
+    }
+    .stage-bg-light {
+      background-color: #f4f4f5;
+      background-image: radial-gradient(rgba(0, 0, 0, 0.09) 1px, transparent 1px);
+      background-size: 24px 24px;
+    }
+
+    /* Orb wrappers */
+    .orb-wrapper-glass {
+      border-radius: 9999px;
+      background: linear-gradient(145deg, rgba(255,255,255,0.14), rgba(255,255,255,0.03));
+      border: 1px solid rgba(255,255,255,0.22);
+      box-shadow:
+        inset 0 1px 18px rgba(255,255,255,0.18),
+        0 18px 48px rgba(0,0,0,0.45);
+      backdrop-filter: blur(8px);
+    }
+    .orb-wrapper-scanlines {
+      background-image: repeating-linear-gradient(
+        to bottom,
+        transparent 0px,
+        transparent 3px,
+        var(--wrap-color-soft) 3px,
+        var(--wrap-color-soft) 4px
+      );
+      border-radius: 9999px;
+    }
+    .orb-wrapper-halftone {
+      background-image: radial-gradient(var(--wrap-color-soft) 1.25px, transparent 1.25px);
+      background-size: 8px 8px;
+      border-radius: 9999px;
+    }
+
+    /* Custom scrollbar */
+    .thin-scroll::-webkit-scrollbar { width: 6px; height: 6px; }
+    .thin-scroll::-webkit-scrollbar-track { background: transparent; }
+    .thin-scroll::-webkit-scrollbar-thumb { background: rgba(148, 163, 184, 0.25); border-radius: 999px; }
+    .thin-scroll::-webkit-scrollbar-thumb:hover { background: rgba(148, 163, 184, 0.45); }
+  </style>
+</head>
+<body class="bg-zinc-950 text-zinc-100 antialiased selection:bg-blue-500/30">
+  <div class="min-h-screen flex flex-col lg:h-screen lg:overflow-hidden">
+    <!-- Top Bar -->
+    <header class="flex items-center justify-between gap-3 px-4 sm:px-6 h-14 border-b border-zinc-800/80 bg-zinc-950/90 backdrop-blur shrink-0">
+      <div class="flex items-center gap-3 min-w-0">
+        <div class="flex items-center gap-2">
+          <span class="inline-flex h-2.5 w-2.5 rounded-full bg-blue-400 shadow-[0_0_10px_rgba(96,165,250,0.9)]"></span>
+          <span class="font-semibold tracking-tight text-sm sm:text-base text-zinc-100">SHDR-06</span>
+        </div>
+        <span class="hidden sm:inline-block text-xs px-2 py-0.5 rounded-full bg-zinc-800/90 text-zinc-400 border border-zinc-700/70 font-mono">
+          100-Layer Moire Lattice
+        </span>
+        <span id="fpsBadge" class="hidden md:inline-block text-[11px] font-mono text-zinc-500">
+          60 fps
+        </span>
+      </div>
+
+      <div class="flex items-center gap-2">
+        <button id="pauseBtn" type="button"
+          class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium bg-zinc-900 hover:bg-zinc-800 text-zinc-200 border border-zinc-800 transition">
+          <span id="pauseIcon">⏸</span>
+          <span id="pauseLabel">Pause</span>
+        </button>
+        <button id="resetBtn" type="button"
+          class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium bg-zinc-900 hover:bg-zinc-800 text-zinc-300 border border-zinc-800 transition"
+          title="Reset all overrides to the active state preset">
+          Reset
+        </button>
+        <button id="copyJsxBtn" type="button"
+          class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium bg-blue-600 hover:bg-blue-500 text-white transition shadow-sm">
+          Copy JSX
+        </button>
+      </div>
+    </header>
+
+    <!-- Main Workspace -->
+    <div class="flex-1 flex flex-col lg:flex-row min-h-0">
+      <!-- Left / Center: Live Orb Stage -->
+      <main id="stageArea" class="stage-bg-dark relative flex-1 flex flex-col items-center justify-between p-5 sm:p-8 min-h-[440px] lg:min-h-0 overflow-hidden transition-colors duration-300">
+        <!-- Top stage floating bar: Backdrop & Size quick pills -->
+        <div class="w-full max-w-2xl flex flex-wrap items-center justify-between gap-2 z-10">
+          <div class="inline-flex items-center gap-1 p-1 rounded-xl bg-zinc-900/80 border border-zinc-800/80 backdrop-blur-md">
+            <button type="button" data-bg="dark" class="bg-pill px-2.5 py-1 rounded-lg text-[11px] font-medium bg-zinc-800 text-zinc-100 transition">Dark</button>
+            <button type="button" data-bg="midnight" class="bg-pill px-2.5 py-1 rounded-lg text-[11px] font-medium text-zinc-400 hover:text-zinc-200 transition">Midnight</button>
+            <button type="button" data-bg="slate" class="bg-pill px-2.5 py-1 rounded-lg text-[11px] font-medium text-zinc-400 hover:text-zinc-200 transition">Grid</button>
+            <button type="button" data-bg="light" class="bg-pill px-2.5 py-1 rounded-lg text-[11px] font-medium text-zinc-400 hover:text-zinc-200 transition">Light</button>
+          </div>
+
+          <div class="inline-flex items-center gap-1 p-1 rounded-xl bg-zinc-900/80 border border-zinc-800/80 backdrop-blur-md">
+            <button type="button" data-size="200" class="size-pill px-2.5 py-1 rounded-lg text-[11px] font-mono text-zinc-400 hover:text-zinc-200 transition">200px</button>
+            <button type="button" data-size="280" class="size-pill px-2.5 py-1 rounded-lg text-[11px] font-mono bg-zinc-800 text-zinc-100 transition">280px</button>
+            <button type="button" data-size="360" class="size-pill px-2.5 py-1 rounded-lg text-[11px] font-mono text-zinc-400 hover:text-zinc-200 transition">360px</button>
+          </div>
+        </div>
+
+        <!-- Centerpiece Orb Container -->
+        <div class="relative flex items-center justify-center my-6 select-none">
+          <!-- Ambient glow behind orb -->
+          <div id="ambientHalo" class="pointer-events-none absolute rounded-full blur-3xl opacity-30 transition-colors duration-500"
+               style="width: 300px; height: 300px; background: radial-gradient(circle, #bcd8ff 0%, transparent 70%);"></div>
+
+          <!-- Wrapper + Canvas Frame -->
+          <div id="orbFrame" class="relative flex items-center justify-center transition-all duration-200"
+               style="width: 280px; height: 280px; --wrap-color: rgba(255,255,255,0.45); --wrap-color-soft: rgba(255,255,255,0.16);">
+            <canvas id="orbCanvas" class="block w-full h-full rounded-full"></canvas>
+            <!-- SVG Wrapper Overlay -->
+            <svg id="wrapperSvg" class="pointer-events-none absolute inset-0 w-full h-full overflow-visible" viewBox="0 0 280 280" aria-hidden="true"></svg>
+            <!-- Texture Overlay (scanlines / halftone) -->
+            <div id="wrapperTexture" class="pointer-events-none absolute inset-[5%] hidden"></div>
+          </div>
+
+          <!-- WebGL Fallback Notice -->
+          <div id="webglError" class="hidden max-w-sm text-center p-5 rounded-2xl bg-zinc-900/90 border border-red-500/40 text-sm text-zinc-300">
+            <p class="font-semibold text-red-400 mb-1">WebGL unavailable</p>
+            <p id="webglErrorMsg" class="text-xs text-zinc-400">Your browser context could not initialize WebGL for SHDR-06.</p>
+          </div>
+        </div>
+
+        <!-- Bottom State Switcher + Description -->
+        <div class="w-full max-w-xl flex flex-col items-center gap-3 z-10">
+          <!-- Agent State Segmented Control -->
+          <div class="inline-flex items-center gap-1 p-1.5 rounded-2xl bg-zinc-900/90 border border-zinc-800 shadow-lg backdrop-blur-md">
+            <button type="button" data-state="idle"
+              class="state-btn px-4 sm:px-5 py-2 rounded-xl text-xs sm:text-sm font-medium transition-all flex items-center gap-2 bg-zinc-100 text-zinc-950 shadow">
+              <span class="w-2 h-2 rounded-full bg-zinc-400"></span>
+              Idle
+            </button>
+            <button type="button" data-state="thinking"
+              class="state-btn px-4 sm:px-5 py-2 rounded-xl text-xs sm:text-sm font-medium transition-all flex items-center gap-2 text-zinc-400 hover:text-zinc-100">
+              <span class="w-2 h-2 rounded-full bg-blue-400"></span>
+              Thinking
+            </button>
+            <button type="button" data-state="speaking"
+              class="state-btn px-4 sm:px-5 py-2 rounded-xl text-xs sm:text-sm font-medium transition-all flex items-center gap-2 text-zinc-400 hover:text-zinc-100">
+              <span class="w-2 h-2 rounded-full bg-amber-400"></span>
+              Speaking
+            </button>
+          </div>
+
+          <!-- State Caption & Attribution -->
+          <p id="stateCaption" class="text-center text-xs text-zinc-400 max-w-md leading-relaxed">
+            At rest: a slow, shallow walk with soft open glows and neutral temperature.
+          </p>
+          <p class="text-[11px] text-zinc-500 text-center">
+            Shader by <span class="text-zinc-400 font-medium">@XorDev</span> (non-commercial use with attribution) · Orbkit SHDR-06
+          </p>
+        </div>
+      </main>
+
+      <!-- Right Panel: Controls Inspector -->
+      <aside class="w-full lg:w-[370px] xl:w-[390px] border-t lg:border-t-0 lg:border-l border-zinc-800/90 bg-zinc-950 flex flex-col min-h-0 shrink-0">
+        <!-- Inspector Tabs -->
+        <div class="grid grid-cols-3 gap-1 p-2 border-b border-zinc-800/80 bg-zinc-950 shrink-0">
+          <button type="button" data-tab="params"
+            class="tab-btn py-2 rounded-lg text-xs font-medium bg-zinc-800/90 text-zinc-100 transition">
+            Parameters
+          </button>
+          <button type="button" data-tab="appearance"
+            class="tab-btn py-2 rounded-lg text-xs font-medium text-zinc-400 hover:text-zinc-200 transition">
+            Appearance
+          </button>
+          <button type="button" data-tab="volumes"
+            class="tab-btn py-2 rounded-lg text-xs font-medium text-zinc-400 hover:text-zinc-200 transition">
+            Volumes
+          </button>
+        </div>
+
+        <!-- Tab Panels -->
+        <div class="flex-1 overflow-y-auto thin-scroll p-4 space-y-5">
+          <!-- TAB 1: Parameters -->
+          <section id="tab-params" class="space-y-4">
+            <div class="flex items-center justify-between">
+              <p class="text-xs text-zinc-400">
+                Overrides active state preset (<span id="activeStateLabel" class="font-mono text-zinc-200">idle</span>).
+              </p>
+              <span id="overrideBadge" class="hidden text-[10px] font-mono px-2 py-0.5 rounded-full bg-blue-500/15 text-blue-300 border border-blue-500/30">
+                modified
+              </span>
+            </div>
+            <div id="paramSliders" class="space-y-3.5"></div>
+          </section>
+
+          <!-- TAB 2: Appearance -->
+          <section id="tab-appearance" class="hidden space-y-5">
+            <!-- Colors -->
+            <div class="space-y-3">
+              <h2 class="text-xs font-semibold uppercase tracking-wider text-zinc-400">Colors</h2>
+              <div class="grid grid-cols-2 gap-3">
+                <label class="block p-3 rounded-xl bg-zinc-900/80 border border-zinc-800 space-y-2">
+                  <span class="text-xs text-zinc-300 font-medium block">Tint</span>
+                  <div class="flex items-center gap-2">
+                    <input id="colorTint" type="color" value="#ffffff"
+                      class="w-8 h-8 rounded-lg bg-transparent border border-zinc-700 cursor-pointer p-0.5" />
+                    <input id="colorTintHex" type="text" value="#ffffff" maxlength="7"
+                      class="w-full bg-zinc-950 border border-zinc-800 rounded-md px-2 py-1 text-xs font-mono text-zinc-200 focus:outline-none focus:border-blue-500" />
+                  </div>
+                </label>
+                <label class="block p-3 rounded-xl bg-zinc-900/80 border border-zinc-800 space-y-2">
+                  <span class="text-xs text-zinc-300 font-medium block">Sheen</span>
+                  <div class="flex items-center gap-2">
+                    <input id="colorSheen" type="color" value="#bcd8ff"
+                      class="w-8 h-8 rounded-lg bg-transparent border border-zinc-700 cursor-pointer p-0.5" />
+                    <input id="colorSheenHex" type="text" value="#bcd8ff" maxlength="7"
+                      class="w-full bg-zinc-950 border border-zinc-800 rounded-md px-2 py-1 text-xs font-mono text-zinc-200 focus:outline-none focus:border-blue-500" />
+                  </div>
+                </label>
+              </div>
+            </div>
+
+            <!-- Wrapper -->
+            <div class="space-y-3">
+              <div class="flex items-center justify-between">
+                <h2 class="text-xs font-semibold uppercase tracking-wider text-zinc-400">Wrapper</h2>
+                <span id="wrapperLabel" class="text-[11px] font-mono text-zinc-500">none</span>
+              </div>
+              <div id="wrapperGrid" class="grid grid-cols-3 gap-1.5"></div>
+              <label class="flex items-center justify-between p-3 rounded-xl bg-zinc-900/80 border border-zinc-800">
+                <span class="text-xs text-zinc-300 font-medium">Wrapper color</span>
+                <div class="flex items-center gap-2">
+                  <input id="wrapperColor" type="color" value="#a1a1aa"
+                    class="w-7 h-7 rounded-md bg-transparent border border-zinc-700 cursor-pointer p-0.5" />
+                  <span id="wrapperColorHex" class="text-xs font-mono text-zinc-400">#a1a1aa</span>
+                </div>
+              </label>
+            </div>
+
+            <!-- Sizing & Quality -->
+            <div class="space-y-3">
+              <h2 class="text-xs font-semibold uppercase tracking-wider text-zinc-400">Display</h2>
+              <div class="p-3 rounded-xl bg-zinc-900/80 border border-zinc-800 space-y-3">
+                <div class="space-y-1.5">
+                  <div class="flex items-center justify-between text-xs">
+                    <span class="text-zinc-300">Orb size</span>
+                    <span id="sizeReadout" class="font-mono text-zinc-400">280 px</span>
+                  </div>
+                  <input id="sizeSlider" type="range" min="140" max="420" step="4" value="280" class="orb-slider" />
+                </div>
+                <div class="flex items-center justify-between pt-1 border-t border-zinc-800/80">
+                  <span class="text-xs text-zinc-300">Max DPR</span>
+                  <div class="inline-flex gap-1">
+                    <button type="button" data-dpr="1" class="dpr-btn px-2.5 py-1 rounded-md text-xs font-mono bg-zinc-800/60 text-zinc-400 hover:text-zinc-100">1x</button>
+                    <button type="button" data-dpr="1.5" class="dpr-btn px-2.5 py-1 rounded-md text-xs font-mono bg-zinc-800/60 text-zinc-400 hover:text-zinc-100">1.5x</button>
+                    <button type="button" data-dpr="2" class="dpr-btn px-2.5 py-1 rounded-md text-xs font-mono bg-blue-600 text-white">2x</button>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </section>
+
+          <!-- TAB 3: Volumes -->
+          <section id="tab-volumes" class="hidden space-y-5">
+            <div class="p-3.5 rounded-xl bg-zinc-900/80 border border-zinc-800 space-y-3">
+              <div class="flex items-center justify-between">
+                <div>
+                  <p class="text-xs font-semibold text-zinc-200">Synthesized State Volumes</p>
+                  <p class="text-[11px] text-zinc-400 mt-0.5">Auto-drives <code class="font-mono text-zinc-300">uInput</code> &amp; <code class="font-mono text-zinc-300">uOutput</code> from state</p>
+                </div>
+                <button id="autoVolToggle" type="button" role="switch" aria-checked="true"
+                  class="relative inline-flex h-6 w-11 shrink-0 cursor-pointer rounded-full bg-blue-600 transition-colors">
+                  <span id="autoVolKnob" class="pointer-events-none inline-block h-5 w-5 translate-x-5 transform rounded-full bg-white shadow transition mt-0.5"></span>
+                </button>
+              </div>
+            </div>
+
+            <!-- Live meters + manual sliders -->
+            <div class="space-y-4">
+              <div class="p-3.5 rounded-xl bg-zinc-900/80 border border-zinc-800 space-y-2.5">
+                <div class="flex items-center justify-between text-xs">
+                  <span class="font-medium text-zinc-200">Input Volume <span class="text-zinc-500 font-normal">(User voice)</span></span>
+                  <span id="inputVolVal" class="font-mono text-blue-300">0.00</span>
+                </div>
+                <div class="h-1.5 w-full rounded-full bg-zinc-800 overflow-hidden">
+                  <div id="inputVolBar" class="h-full bg-blue-400 rounded-full transition-[width] duration-75" style="width: 0%"></div>
+                </div>
+                <input id="inputVolSlider" type="range" min="0" max="1" step="0.01" value="0" class="orb-slider" />
+                <p class="text-[11px] text-zinc-500">Widens layer walk (<code class="font-mono">moireDrift * (1 + 0.6 * uInput)</code>)</p>
+              </div>
+
+              <div class="p-3.5 rounded-xl bg-zinc-900/80 border border-zinc-800 space-y-2.5">
+                <div class="flex items-center justify-between text-xs">
+                  <span class="font-medium text-zinc-200">Output Volume <span class="text-zinc-500 font-normal">(Agent voice)</span></span>
+                  <span id="outputVolVal" class="font-mono text-amber-300">0.00</span>
+                </div>
+                <div class="h-1.5 w-full rounded-full bg-zinc-800 overflow-hidden">
+                  <div id="outputVolBar" class="h-full bg-amber-400 rounded-full transition-[width] duration-75" style="width: 0%"></div>
+                </div>
+                <input id="outputVolSlider" type="range" min="0" max="1" step="0.01" value="0.2" class="orb-slider" />
+                <p class="text-[11px] text-zinc-500">Tightens glow &amp; speeds hue ramp through the 100-layer stack</p>
+              </div>
+            </div>
+          </section>
+        </div>
+      </aside>
+    </div>
+  </div>
+
+  <!-- Toast notification -->
+  <div id="toast" class="pointer-events-none fixed bottom-5 left-1/2 -translate-x-1/2 px-4 py-2 rounded-xl bg-zinc-100 text-zinc-950 text-xs font-medium shadow-xl opacity-0 transition-opacity duration-200 z-50">
+    Copied JSX snippet to clipboard
+  </div>
+
+  <script>
+    // =========================================================================
+    // SHDR-06 Specification (exact values from shdr-06.tsx)
+    // =========================================================================
+    const SHDR06_PARAMS = [
+      { key: "speed",      label: "Anim speed",      min: 0.015, max: 10,  step: 0.05,  default: 0.5,   integrate: true },
+      { key: "drift",      label: "Layer walk",      min: 0,     max: 0.3, step: 0.002, default: 0.02 },
+      { key: "radius",     label: "Radius",          min: 0.15,  max: 3,   step: 0.015, default: 0.9 },
+      { key: "scale",      label: "Pattern scale",   min: 0.3,   max: 20,  step: 0.1,   default: 4 },
+      { key: "bulge",      label: "Dome bulge",      min: 0,     max: 4,   step: 0.02,  default: 0.3 },
+      { key: "depth",      label: "Stack depth",     min: 0,     max: 1.6, step: 0.01,  default: 0.7 },
+      { key: "freq",       label: "Lattice spacing", min: 0.05,  max: 5,   step: 0.01,  default: 0.7 },
+      { key: "glowSize",   label: "Glow size",       min: 0.002, max: 1,   step: 0.002, default: 0.05 },
+      { key: "hueRate",    label: "Hue per layer",   min: 0,     max: 0.5, step: 0.002, default: 0.037 },
+      { key: "exposure",   label: "Exposure",        min: 0.05,  max: 200, step: 0.05,  default: 4 },
+      { key: "contrast",   label: "Contrast",        min: 0.15,  max: 10,  step: 0.05,  default: 1.1 },
+      { key: "saturation", label: "Saturation",      min: 0,     max: 4,   step: 0.02,  default: 1.2 },
+      { key: "light",      label: "Key light",       min: 0,     max: 3,   step: 0.015, default: 0.45 },
+      { key: "rim",        label: "Rim sheen",       min: 0,     max: 3,   step: 0.015, default: 0.4 }
+    ];
+
+    const STATE_PRESETS = {
+      idle: {
+        speed: 0.5,
+        drift: 0.02,
+        depth: 0.7,
+        glowSize: 0.05,
+        hueRate: 0.037,
+        exposure: 4,
+        contrast: 1.1
+      },
+      thinking: {
+        speed: 2.6,
+        drift: 0.105,
+        bulge: 2.18,
+        depth: 1.25,
+        glowSize: 0.016,
+        hueRate: 0.095,
+        exposure: 6.5,
+        contrast: 1.55
+      },
+      speaking: {
+        speed: 4.5,
+        drift: 0.13,
+        depth: 0.26,
+        glowSize: 0.062,
+        hueRate: 0.045,
+        exposure: 2.7,
+        contrast: 0.9,
+        light: 1.11
+      }
+    };
+
+    const STATE_COLORS = {
+      idle:     { tint: "#ffffff", sheen: "#bcd8ff" },
+      thinking: { tint: "#9db8ff", sheen: "#7ea9ff" },
+      speaking: { tint: "#ffc492", sheen: "#ffb277" }
+    };
+
+    const STATE_CAPTIONS = {
+      idle: "At rest: a slow, shallow walk with soft open glows and neutral color temperature.",
+      thinking: "Searching: fast clock, deep sheared stack, fine pinprick glows, and strong dome bulge.",
+      speaking: "Answering: rapid coherent flow on a shallow stack with warm tint and boosted key light."
+    };
+
+    const WRAPPERS = ["none", "glass", "ring", "dotted", "ticks", "reticle", "grid", "halftone", "scanlines"];
+
+    // =========================================================================
+    // Exact GLSL Fragment Shader (with Orbkit runtime preamble)
+    // =========================================================================
+    const VERT_SRC = `
+      attribute vec2 aPos;
+      void main() {
+        gl_Position = vec4(aPos, 0.0, 1.0);
+      }
+    `;
+
+    const FRAG_SRC = `
+      precision highp float;
+
+      uniform vec2 uRes;
+      uniform float uInput;
+      uniform float uOutput;
+
+      uniform float uP_speed;
+      uniform float uP_drift;
+      uniform float uP_radius;
+      uniform float uP_scale;
+      uniform float uP_bulge;
+      uniform float uP_depth;
+      uniform float uP_freq;
+      uniform float uP_glowSize;
+      uniform float uP_hueRate;
+      uniform float uP_exposure;
+      uniform float uP_contrast;
+      uniform float uP_saturation;
+      uniform float uP_light;
+      uniform float uP_rim;
+
+      uniform vec3 uC_tint;
+      uniform vec3 uC_sheen;
+
+      vec2 orbUV() {
+        return (2.0 * gl_FragCoord.xy - uRes) / min(uRes.x, uRes.y);
+      }
+
+      vec3 tanh3(vec3 x) {
+        vec3 e = exp(2.0 * clamp(x, -10.0, 10.0));
+        return (e - 1.0) / (e + 1.0);
+      }
+
+      #define LAYERS 100
+      #define AA 1
+
+      const vec2 SEED = vec2(11.3, 12.87);
+
+      float moireDrift;
+      float moireGlow;
+      float moireHue;
+
+      vec3 moireRender(vec2 fragCoord) {
+        vec2 uv = (2.0 * fragCoord - uRes) / min(uRes.x, uRes.y);
+        float R = max(uP_radius, 0.001);
+        vec2 pl = uv / R;
+        float z = sqrt(max(1.0 - dot(pl, pl), 0.0));
+        float t = uP_speed;
+
+        float bulge = 1.0 + uP_bulge;
+        float den0 = z + bulge;
+        vec2 w = pl / den0 * uP_scale;
+        vec3 acc = vec3(0.0);
+
+        for (int li = 0; li < LAYERS; li++) {
+          float f = float(li) + 1.0;
+          float u = f / float(LAYERS);
+
+          float d = u * uP_depth;
+          float denu = z - d + bulge * sqrt(max(1.0 - 2.0 * d * z + d * d, 0.0));
+          vec2 q = w * (den0 / max(denu, 0.05));
+
+          vec2 k = sin(SEED + f) / max(uP_freq, 0.001);
+          float g = max(length(sin(q * k)), moireGlow);
+
+          vec3 hue = cos(f * moireHue + vec3(0.0, 1.0, 3.0)) + 1.1;
+          acc += hue / g;
+
+          w += moireDrift * sin(w.yx + t);
+        }
+
+        vec3 v = acc / float(LAYERS);
+        vec3 col = tanh3(v * v / max(uP_exposure, 0.0001));
+        col = pow(clamp(col, 0.0, 1.0), vec3(uP_contrast));
+
+        float lum = dot(col, vec3(0.299, 0.587, 0.114));
+        col = mix(vec3(lum), col, uP_saturation);
+        col *= uC_tint;
+
+        vec3 n = vec3(pl, z);
+        float lambert = clamp(dot(n, normalize(vec3(-0.45, 0.55, 0.72))), 0.0, 1.0);
+        col *= 0.6 + uP_light * lambert;
+        float fres = 1.0 - z;
+        fres = fres * fres * fres;
+        col += uC_sheen * uP_rim * fres;
+        return col;
+      }
+
+      void main() {
+        moireDrift = uP_drift * (1.0 + 0.6 * uInput);
+        moireGlow = max(uP_glowSize * (1.0 - 0.3 * uOutput), 0.002);
+        moireHue = uP_hueRate * (1.0 + 0.35 * uOutput);
+
+        vec2 uv = orbUV();
+        float mask = 1.0 - smoothstep(-0.012, 0.012, length(uv) - max(uP_radius, 0.001));
+        if (mask <= 0.0) {
+          gl_FragColor = vec4(0.0);
+          return;
+        }
+
+        vec3 col = moireRender(gl_FragCoord.xy);
+        float a = mask;
+        gl_FragColor = vec4(max(col, vec3(0.0)) * a, a);
+      }
+    `;
+
+    // =========================================================================
+    // Application State
+    // =========================================================================
+    const appState = {
+      orbState: "idle",
+      paused: false,
+      size: 280,
+      maxDpr: 2,
+      backdrop: "dark",
+      wrapper: "none",
+      wrapperColor: "#a1a1aa",
+      autoVolumes: true,
+      manualInputVol: 0.0,
+      manualOutputVol: 0.2,
+      paramOverrides: {},
+      colorOverrides: {},
+    };
+
+    // Helpers
+    function hexToRgb01(hex) {
+      const clean = hex.replace("#", "").trim();
+      if (!/^[0-9a-fA-F]{6}$/.test(clean)) return [1, 1, 1];
+      return [
+        parseInt(clean.slice(0, 2), 16) / 255,
+        parseInt(clean.slice(2, 4), 16) / 255,
+        parseInt(clean.slice(4, 6), 16) / 255
+      ];
+    }
+
+    function getTargetParams() {
+      const preset = STATE_PRESETS[appState.orbState] || {};
+      const out = {};
+      for (const p of SHDR06_PARAMS) {
+        if (appState.paramOverrides[p.key] !== undefined) {
+          out[p.key] = appState.paramOverrides[p.key];
+        } else if (preset[p.key] !== undefined) {
+          out[p.key] = preset[p.key];
+        } else {
+          out[p.key] = p.default;
+        }
+      }
+      return out;
+    }
+
+    function getTargetColors() {
+      const sc = STATE_COLORS[appState.orbState] || STATE_COLORS.idle;
+      return {
+        tint: appState.colorOverrides.tint || sc.tint,
+        sheen: appState.colorOverrides.sheen || sc.sheen
+      };
+    }
+
+    // Live smoothed values for WebGL
+    const currentParams = getTargetParams();
+    const currentColors = {
+      tint: hexToRgb01(getTargetColors().tint),
+      sheen: hexToRgb01(getTargetColors().sheen)
+    };
+    let integratedClock = 0;
+    let currentInputVol = 0;
+    let currentOutputVol = 0.2;
+
+    // =========================================================================
+    // WebGL Setup
+    // =========================================================================
+    const canvas = document.getElementById("orbCanvas");
+    const gl = canvas.getContext("webgl", {
+      alpha: true,
+      premultipliedAlpha: true,
+      antialias: true,
+      preserveDrawingBuffer: false
+    });
+
+    let program = null;
+    const uniforms = {};
+
+    function showWebGLError(msg) {
+      document.getElementById("orbFrame").classList.add("hidden");
+      const errBox = document.getElementById("webglError");
+      document.getElementById("webglErrorMsg").textContent = msg;
+      errBox.classList.remove("hidden");
+    }
+
+    function compileShader(type, source) {
+      const shader = gl.createShader(type);
+      gl.shaderSource(shader, source);
+      gl.compileShader(shader);
+      if (!gl.getShaderParameter(shader, gl.COMPILE_STATUS)) {
+        const log = gl.getShaderInfoLog(shader) || "Shader compilation failed";
+        gl.deleteShader(shader);
+        throw new Error(log);
+      }
+      return shader;
+    }
+
+    function initWebGL() {
+      if (!gl) {
+        showWebGLError("WebGL is disabled or unsupported in this browser.");
+        return false;
+      }
+      try {
+        const vs = compileShader(gl.VERTEX_SHADER, VERT_SRC);
+        const fs = compileShader(gl.FRAGMENT_SHADER, FRAG_SRC);
+        program = gl.createProgram();
+        gl.attachShader(program, vs);
+        gl.attachShader(program, fs);
+        gl.linkProgram(program);
+        if (!gl.getProgramParameter(program, gl.LINK_STATUS)) {
+          throw new Error(gl.getProgramInfoLog(program) || "Program link failed");
+        }
+        gl.useProgram(program);
+
+        const buf = gl.createBuffer();
+        gl.bindBuffer(gl.ARRAY_BUFFER, buf);
+        gl.bufferData(
+          gl.ARRAY_BUFFER,
+          new Float32Array([-1, -1, 1, -1, -1, 1, -1, 1, 1, -1, 1, 1]),
+          gl.STATIC_DRAW
+        );
+        const aPos = gl.getAttribLocation(program, "aPos");
+        gl.enableVertexAttribArray(aPos);
+        gl.vertexAttribPointer(aPos, 2, gl.FLOAT, false, 0, 0);
+
+        const uNames = [
+          "uRes", "uInput", "uOutput",
+          "uC_tint", "uC_sheen",
+          ...SHDR06_PARAMS.map(p => "uP_" + p.key)
+        ];
+        for (const name of uNames) {
+          uniforms[name] = gl.getUniformLocation(program, name);
+        }
+        return true;
+      } catch (err) {
+        showWebGLError(err.message || "Failed to initialize SHDR-06 shader.");
+        return false;
+      }
+    }
+
+    function resizeCanvas() {
+      const dpr = Math.min(window.devicePixelRatio || 1, appState.maxDpr);
+      const px = Math.round(appState.size * dpr);
+      if (canvas.width !== px || canvas.height !== px) {
+        canvas.width = px;
+        canvas.height = px;
+      }
+      const frame = document.getElementById("orbFrame");
+      frame.style.width = appState.size + "px";
+      frame.style.height = appState.size + "px";
+
+      const halo = document.getElementById("ambientHalo");
+      const haloSize = Math.round(appState.size * 1.15);
+      halo.style.width = haloSize + "px";
+      halo.style.height = haloSize + "px";
+    }
+
+    // =========================================================================
+    // Wrapper Renderer
+    // =========================================================================
+    function renderWrapper() {
+      const frame = document.getElementById("orbFrame");
+      const svg = document.getElementById("wrapperSvg");
+      const tex = document.getElementById("wrapperTexture");
+      const type = appState.wrapper;
+      const color = appState.wrapperColor;
+
+      frame.style.setProperty("--wrap-color", color);
+      frame.style.setProperty("--wrap-color-soft", color + "33");
+      frame.classList.remove("orb-wrapper-glass");
+      tex.className = "pointer-events-none absolute inset-[5%] hidden";
+      svg.innerHTML = "";
+
+      if (type === "none") return;
+
+      if (type === "glass") {
+        frame.classList.add("orb-wrapper-glass");
+        return;
+      }
+
+      if (type === "scanlines") {
+        tex.classList.remove("hidden");
+        tex.classList.add("orb-wrapper-scanlines");
+        svg.innerHTML = `<circle cx="140" cy="140" r="134" fill="none" stroke="${color}" stroke-opacity="0.45" stroke-width="1" />`;
+        return;
+      }
+
+      if (type === "halftone") {
+        tex.classList.remove("hidden");
+        tex.classList.add("orb-wrapper-halftone");
+        svg.innerHTML = `<circle cx="140" cy="140" r="134" fill="none" stroke="${color}" stroke-opacity="0.35" stroke-width="1" />`;
+        return;
+      }
+
+      if (type === "ring") {
+        svg.innerHTML = `
+          <circle cx="140" cy="140" r="136" fill="none" stroke="${color}" stroke-opacity="0.65" stroke-width="1.5" />
+          <circle cx="140" cy="140" r="144" fill="none" stroke="${color}" stroke-opacity="0.22" stroke-width="1" />
+        `;
+        return;
+      }
+
+      if (type === "dotted") {
+        svg.innerHTML = `
+          <circle cx="140" cy="140" r="138" fill="none" stroke="${color}" stroke-opacity="0.7" stroke-width="1.5" stroke-dasharray="2 6" stroke-linecap="round" />
+        `;
+        return;
+      }
+
+      if (type === "ticks") {
+        let lines = "";
+        for (let i = 0; i < 48; i++) {
+          const angle = (i / 48) * Math.PI * 2;
+          const major = i % 4 === 0;
+          const r1 = major ? 132 : 136;
+          const r2 = 144;
+          const x1 = (140 + Math.cos(angle) * r1).toFixed(2);
+          const y1 = (140 + Math.sin(angle) * r1).toFixed(2);
+          const x2 = (140 + Math.cos(angle) * r2).toFixed(2);
+          const y2 = (140 + Math.sin(angle) * r2).toFixed(2);
+          lines += `<line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" stroke="${color}" stroke-opacity="${major ? 0.8 : 0.35}" stroke-width="${major ? 1.5 : 1}" />`;
+        }
+        svg.innerHTML = lines;
+        return;
+      }
+
+      if (type === "reticle") {
+        svg.innerHTML = `
+          <circle cx="140" cy="140" r="138" fill="none" stroke="${color}" stroke-opacity="0.4" stroke-width="1" />
+          <path d="M 140 0 L 140 16 M 140 264 L 140 280 M 0 140 L 16 140 M 264 140 L 280 140" stroke="${color}" stroke-opacity="0.85" stroke-width="1.5" />
+          <path d="M 28 28 L 44 28 M 28 28 L 28 44 M 252 28 L 236 28 M 252 28 L 252 44 M 28 252 L 44 252 M 28 252 L 28 236 M 252 252 L 236 252 M 252 252 L 252 236" fill="none" stroke="${color}" stroke-opacity="0.65" stroke-width="1.5" />
+        `;
+        return;
+      }
+
+      if (type === "grid") {
+        let grid = `<rect x="4" y="4" width="272" height="272" rx="18" fill="none" stroke="${color}" stroke-opacity="0.4" stroke-width="1" />`;
+        for (let p = 40; p <= 240; p += 40) {
+          grid += `<line x1="${p}" y1="4" x2="${p}" y2="276" stroke="${color}" stroke-opacity="0.16" stroke-width="1" />`;
+          grid += `<line x1="4" y1="${p}" x2="276" y2="${p}" stroke="${color}" stroke-opacity="0.16" stroke-width="1" />`;
+        }
+        svg.innerHTML = grid;
+      }
+    }
+
+    // =========================================================================
+    // UI Construction & Synchronization
+    // =========================================================================
+    const sliderRefs = {};
+
+    function buildParamSliders() {
+      const container = document.getElementById("paramSliders");
+      container.innerHTML = "";
+
+      for (const p of SHDR06_PARAMS) {
+        const row = document.createElement("div");
+        row.className = "space-y-1.5";
+
+        const header = document.createElement("div");
+        header.className = "flex items-center justify-between text-xs";
+
+        const label = document.createElement("label");
+        label.htmlFor = "param_" + p.key;
+        label.className = "text-zinc-300 flex items-center gap-1.5";
+        label.innerHTML = `<span>${p.label}</span><span class="text-[10px] font-mono text-zinc-500">${p.key}</span>`;
+
+        const valSpan = document.createElement("span");
+        valSpan.id = "val_" + p.key;
+        valSpan.className = "font-mono text-[11px] text-zinc-400";
+
+        header.appendChild(label);
+        header.appendChild(valSpan);
+
+        const input = document.createElement("input");
+        input.id = "param_" + p.key;
+        input.type = "range";
+        input.min = String(p.min);
+        input.max = String(p.max);
+        input.step = String(p.step);
+        input.className = "orb-slider";
+
+        input.addEventListener("input", () => {
+          const num = parseFloat(input.value);
+          appState.paramOverrides[p.key] = num;
+          valSpan.textContent = formatParamVal(num, p.step);
+          valSpan.classList.add("text-blue-300");
+          updateOverrideBadge();
+        });
+
+        row.appendChild(header);
+        row.appendChild(input);
+        container.appendChild(row);
+        sliderRefs[p.key] = { input, valSpan, spec: p };
+      }
+    }
+
+    function formatParamVal(val, step) {
+      if (step < 0.01) return val.toFixed(3);
+      if (step < 0.1) return val.toFixed(2);
+      return val.toFixed(1);
+    }
+
+    function buildWrapperGrid() {
+      const grid = document.getElementById("wrapperGrid");
+      grid.innerHTML = "";
+      for (const w of WRAPPERS) {
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.dataset.wrapper = w;
+        btn.textContent = w;
+        btn.className = "wrapper-btn px-2 py-2 rounded-lg text-xs font-mono border transition capitalize";
+        btn.addEventListener("click", () => {
+          appState.wrapper = w;
+          syncAppearanceUI();
+          renderWrapper();
+        });
+        grid.appendChild(btn);
+      }
+    }
+
+    function updateOverrideBadge() {
+      const hasOverrides = Object.keys(appState.paramOverrides).length > 0 || Object.keys(appState.colorOverrides).length > 0;
+      document.getElementById("overrideBadge").classList.toggle("hidden", !hasOverrides);
+    }
+
+    function syncParamSliders() {
+      const targets = getTargetParams();
+      for (const p of SHDR06_PARAMS) {
+        const ref = sliderRefs[p.key];
+        if (!ref) continue;
+        const val = targets[p.key];
+        ref.input.value = String(val);
+        ref.valSpan.textContent = formatParamVal(val, p.step);
+        const isOverridden = appState.paramOverrides[p.key] !== undefined;
+        ref.valSpan.classList.toggle("text-blue-300", isOverridden);
+        ref.valSpan.classList.toggle("text-zinc-400", !isOverridden);
+      }
+      document.getElementById("activeStateLabel").textContent = appState.orbState;
+      updateOverrideBadge();
+    }
+
+    function syncColorInputs() {
+      const cols = getTargetColors();
+      document.getElementById("colorTint").value = cols.tint;
+      document.getElementById("colorTintHex").value = cols.tint;
+      document.getElementById("colorSheen").value = cols.sheen;
+      document.getElementById("colorSheenHex").value = cols.sheen;
+      document.getElementById("ambientHalo").style.background =
+        `radial-gradient(circle, ${cols.sheen} 0%, transparent 70%)`;
+    }
+
+    function syncAppearanceUI() {
+      document.getElementById("wrapperLabel").textContent = appState.wrapper;
+      document.querySelectorAll(".wrapper-btn").forEach(btn => {
+        const active = btn.dataset.wrapper === appState.wrapper;
+        btn.classList.toggle("bg-blue-600/20", active);
+        btn.classList.toggle("border-blue-500/60", active);
+        btn.classList.toggle("text-blue-200", active);
+        btn.classList.toggle("bg-zinc-900/70", !active);
+        btn.classList.toggle("border-zinc-800", !active);
+        btn.classList.toggle("text-zinc-400", !active);
+      });
+      document.getElementById("sizeSlider").value = String(appState.size);
+      document.getElementById("sizeReadout").textContent = appState.size + " px";
+
+      document.querySelectorAll(".size-pill").forEach(btn => {
+        const active = Number(btn.dataset.size) === appState.size;
+        btn.classList.toggle("bg-zinc-800", active);
+        btn.classList.toggle("text-zinc-100", active);
+        btn.classList.toggle("text-zinc-400", !active);
+      });
+
+      document.querySelectorAll(".dpr-btn").forEach(btn => {
+        const active = Number(btn.dataset.dpr) === appState.maxDpr;
+        btn.classList.toggle("bg-blue-600", active);
+        btn.classList.toggle("text-white", active);
+        btn.classList.toggle("bg-zinc-800/60", !active);
+        btn.classList.toggle("text-zinc-400", !active);
+      });
+    }
+
+    function syncStateButtons() {
+      document.querySelectorAll(".state-btn").forEach(btn => {
+        const active = btn.dataset.state === appState.orbState;
+        btn.classList.toggle("bg-zinc-100", active);
+        btn.classList.toggle("text-zinc-950", active);
+        btn.classList.toggle("shadow", active);
+        btn.classList.toggle("text-zinc-400", !active);
+        btn.classList.toggle("hover:text-zinc-100", !active);
+      });
+      document.getElementById("stateCaption").textContent = STATE_CAPTIONS[appState.orbState];
+    }
+
+    function setBackdrop(bg) {
+      appState.backdrop = bg;
+      const stage = document.getElementById("stageArea");
+      stage.classList.remove("stage-bg-dark", "stage-bg-midnight", "stage-bg-slate", "stage-bg-light");
+      stage.classList.add("stage-bg-" + bg);
+
+      const caption = document.getElementById("stateCaption");
+      caption.classList.toggle("text-zinc-600", bg === "light");
+      caption.classList.toggle("text-zinc-400", bg !== "light");
+
+      document.querySelectorAll(".bg-pill").forEach(btn => {
+        const active = btn.dataset.bg === bg;
+        btn.classList.toggle("bg-zinc-800", active);
+        btn.classList.toggle("text-zinc-100", active);
+        btn.classList.toggle("text-zinc-400", !active);
+      });
+    }
+
+    function showToast(text) {
+      const toast = document.getElementById("toast");
+      toast.textContent = text;
+      toast.classList.remove("opacity-0");
+      toast.classList.add("opacity-100");
+      clearTimeout(toast._timer);
+      toast._timer = setTimeout(() => {
+        toast.classList.remove("opacity-100");
+        toast.classList.add("opacity-0");
+      }, 2100);
+    }
+
+    function generateJsxSnippet() {
+      const lines = [`<Shdr06`, `  size={${appState.size}}`, `  state="${appState.orbState}"`];
+      if (Object.keys(appState.paramOverrides).length > 0) {
+        const pairs = Object.entries(appState.paramOverrides)
+          .map(([k, v]) => `${k}: ${Number(v.toFixed(3))}`)
+          .join(", ");
+        lines.push(`  params={{ ${pairs} }}`);
+      }
+      if (Object.keys(appState.colorOverrides).length > 0) {
+        const pairs = Object.entries(appState.colorOverrides)
+          .map(([k, v]) => `${k}: "${v}"`)
+          .join(", ");
+        lines.push(`  colors={{ ${pairs} }}`);
+      }
+      if (appState.wrapper !== "none") {
+        lines.push(`  wrapper="${appState.wrapper}"`);
+        lines.push(`  wrapperColor="${appState.wrapperColor}"`);
+      }
+      if (appState.paused) lines.push(`  paused`);
+      if (appState.maxDpr !== 2) lines.push(`  maxDpr={${appState.maxDpr}}`);
+      if (!appState.autoVolumes) {
+        lines.push(`  volumes={{ input: ${appState.manualInputVol.toFixed(2)}, output: ${appState.manualOutputVol.toFixed(2)} }}`);
+      }
+      lines.push(`/>`);
+      return lines.join("\n");
+    }
+
+    function copyText(text) {
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(text).then(
+          () => showToast("Copied <Shdr06 /> JSX to clipboard"),
+          () => fallbackCopy(text)
+        );
+      } else {
+        fallbackCopy(text);
+      }
+    }
+
+    function fallbackCopy(text) {
+      const ta = document.createElement("textarea");
+      ta.value = text;
+      ta.style.position = "fixed";
+      ta.style.opacity = "0";
+      document.body.appendChild(ta);
+      ta.select();
+      try {
+        document.execCommand("copy");
+        showToast("Copied <Shdr06 /> JSX to clipboard");
+      } catch (e) {
+        showToast("Could not copy automatically");
+      }
+      document.body.removeChild(ta);
+    }
+
+    // =========================================================================
+    // Event Listeners
+    // =========================================================================
+    function bindEvents() {
+      // State buttons
+      document.querySelectorAll(".state-btn").forEach(btn => {
+        btn.addEventListener("click", () => {
+          appState.orbState = btn.dataset.state;
+          syncStateButtons();
+          syncParamSliders();
+          syncColorInputs();
+        });
+      });
+
+      // Inspector tabs
+      document.querySelectorAll(".tab-btn").forEach(btn => {
+        btn.addEventListener("click", () => {
+          const target = btn.dataset.tab;
+          document.querySelectorAll(".tab-btn").forEach(b => {
+            const active = b.dataset.tab === target;
+            b.classList.toggle("bg-zinc-800/90", active);
+            b.classList.toggle("text-zinc-100", active);
+            b.classList.toggle("text-zinc-400", !active);
+          });
+          ["params", "appearance", "volumes"].forEach(id => {
+            document.getElementById("tab-" + id).classList.toggle("hidden", id !== target);
+          });
+        });
+      });
+
+      // Backdrop pills
+      document.querySelectorAll(".bg-pill").forEach(btn => {
+        btn.addEventListener("click", () => setBackdrop(btn.dataset.bg));
+      });
+
+      // Size pills + slider
+      document.querySelectorAll(".size-pill").forEach(btn => {
+        btn.addEventListener("click", () => {
+          appState.size = Number(btn.dataset.size);
+          resizeCanvas();
+          syncAppearanceUI();
+        });
+      });
+      document.getElementById("sizeSlider").addEventListener("input", (e) => {
+        appState.size = Number(e.target.value);
+        resizeCanvas();
+        syncAppearanceUI();
+      });
+
+      // DPR buttons
+      document.querySelectorAll(".dpr-btn").forEach(btn => {
+        btn.addEventListener("click", () => {
+          appState.maxDpr = Number(btn.dataset.dpr);
+          resizeCanvas();
+          syncAppearanceUI();
+        });
+      });
+
+      // Colors
+      function wireColor(key, pickerId, hexId) {
+        const picker = document.getElementById(pickerId);
+        const hexInput = document.getElementById(hexId);
+        picker.addEventListener("input", () => {
+          appState.colorOverrides[key] = picker.value;
+          hexInput.value = picker.value;
+          syncColorInputs();
+          updateOverrideBadge();
+        });
+        hexInput.addEventListener("change", () => {
+          const v = hexInput.value.trim();
+          if (/^#[0-9a-fA-F]{6}$/.test(v)) {
+            appState.colorOverrides[key] = v;
+            picker.value = v;
+            syncColorInputs();
+            updateOverrideBadge();
+          } else {
+            syncColorInputs();
+          }
+        });
+      }
+      wireColor("tint", "colorTint", "colorTintHex");
+      wireColor("sheen", "colorSheen", "colorSheenHex");
+
+      // Wrapper color
+      document.getElementById("wrapperColor").addEventListener("input", (e) => {
+        appState.wrapperColor = e.target.value;
+        document.getElementById("wrapperColorHex").textContent = e.target.value;
+        renderWrapper();
+      });
+
+      // Pause / Resume
+      document.getElementById("pauseBtn").addEventListener("click", () => {
+        appState.paused = !appState.paused;
+        document.getElementById("pauseIcon").textContent = appState.paused ? "▶" : "⏸";
+        document.getElementById("pauseLabel").textContent = appState.paused ? "Resume" : "Pause";
+      });
+
+      // Reset overrides
+      document.getElementById("resetBtn").addEventListener("click", () => {
+        appState.paramOverrides = {};
+        appState.colorOverrides = {};
+        syncParamSliders();
+        syncColorInputs();
+        showToast(`Reset overrides to ${appState.orbState} preset`);
+      });
+
+      // Copy JSX
+      document.getElementById("copyJsxBtn").addEventListener("click", () => {
+        copyText(generateJsxSnippet());
+      });
+
+      // Auto volumes toggle
+      document.getElementById("autoVolToggle").addEventListener("click", () => {
+        appState.autoVolumes = !appState.autoVolumes;
+        const btn = document.getElementById("autoVolToggle");
+        const knob = document.getElementById("autoVolKnob");
+        btn.setAttribute("aria-checked", String(appState.autoVolumes));
+        btn.classList.toggle("bg-blue-600", appState.autoVolumes);
+        btn.classList.toggle("bg-zinc-700", !appState.autoVolumes);
+        knob.classList.toggle("translate-x-5", appState.autoVolumes);
+        knob.classList.toggle("translate-x-0.5", !appState.autoVolumes);
+      });
+
+      // Manual volume sliders
+      document.getElementById("inputVolSlider").addEventListener("input", (e) => {
+        appState.autoVolumes = false;
+        appState.manualInputVol = parseFloat(e.target.value);
+        syncAutoVolToggle();
+      });
+      document.getElementById("outputVolSlider").addEventListener("input", (e) => {
+        appState.autoVolumes = false;
+        appState.manualOutputVol = parseFloat(e.target.value);
+        syncAutoVolToggle();
+      });
+
+      window.addEventListener("resize", resizeCanvas);
+    }
+
+    function syncAutoVolToggle() {
+      const btn = document.getElementById("autoVolToggle");
+      const knob = document.getElementById("autoVolKnob");
+      btn.setAttribute("aria-checked", String(appState.autoVolumes));
+      btn.classList.toggle("bg-blue-600", appState.autoVolumes);
+      btn.classList.toggle("bg-zinc-700", !appState.autoVolumes);
+      knob.classList.toggle("translate-x-5", appState.autoVolumes);
+      knob.classList.toggle("translate-x-0.5", !appState.autoVolumes);
+    }
+
+    // =========================================================================
+    // Render Loop
+    // =========================================================================
+    let lastTime = 0;
+    let rafId = null;
+    let fpsFrames = 0;
+    let fpsLast = 0;
+
+    function computeSynthesizedVolumes(sec) {
+      if (appState.orbState === "idle") {
+        return {
+          input: 0.04 * (0.5 + 0.5 * Math.sin(sec * 0.9)),
+          output: 0.12 + 0.08 * Math.sin(sec * 1.1)
+        };
+      }
+      if (appState.orbState === "thinking") {
+        return {
+          input: 0.15 + 0.1 * Math.sin(sec * 2.3),
+          output: 0.35 + 0.22 * Math.sin(sec * 3.1) * Math.cos(sec * 1.3)
+        };
+      }
+      // speaking
+      const speech =
+        0.52 +
+        0.24 * Math.sin(sec * 7.2) +
+        0.16 * Math.sin(sec * 11.7 + 1.1) +
+        0.08 * Math.cos(sec * 3.4);
+      return {
+        input: 0.12 + 0.06 * Math.sin(sec * 2.1),
+        output: Math.max(0.08, Math.min(1.0, speech))
+      };
+    }
+
+    function renderFrame(now) {
+      rafId = requestAnimationFrame(renderFrame);
+
+      if (!lastTime) lastTime = now;
+      const dt = Math.min((now - lastTime) / 1000, 0.05);
+      lastTime = now;
+
+      // FPS counter
+      fpsFrames++;
+      if (now - fpsLast >= 500) {
+        const fps = Math.round((fpsFrames * 1000) / (now - fpsLast));
+        document.getElementById("fpsBadge").textContent = fps + " fps";
+        fpsFrames = 0;
+        fpsLast = now;
+      }
+
+      if (appState.paused || !program) return;
+
+      // Exponential smoothing toward target params & colors
+      const lerpAlpha = 1 - Math.exp(-dt * 7.5);
+      const targets = getTargetParams();
+      for (const p of SHDR06_PARAMS) {
+        currentParams[p.key] += (targets[p.key] - currentParams[p.key]) * lerpAlpha;
+      }
+
+      const targetCols = getTargetColors();
+      const tRgb = hexToRgb01(targetCols.tint);
+      const sRgb = hexToRgb01(targetCols.sheen);
+      for (let i = 0; i < 3; i++) {
+        currentColors.tint[i] += (tRgb[i] - currentColors.tint[i]) * lerpAlpha;
+        currentColors.sheen[i] += (sRgb[i] - currentColors.sheen[i]) * lerpAlpha;
+      }
+
+      // Integrated clock for speed
+      integratedClock += dt * currentParams.speed;
+
+      // Volumes
+      const sec = now * 0.001;
+      let targetIn = appState.manualInputVol;
+      let targetOut = appState.manualOutputVol;
+      if (appState.autoVolumes) {
+        const synth = computeSynthesizedVolumes(sec);
+        targetIn = synth.input;
+        targetOut = synth.output;
+      }
+      currentInputVol += (targetIn - currentInputVol) * (1 - Math.exp(-dt * 12));
+      currentOutputVol += (targetOut - currentOutputVol) * (1 - Math.exp(-dt * 12));
+
+      // Update volume UI readouts
+      document.getElementById("inputVolVal").textContent = currentInputVol.toFixed(2);
+      document.getElementById("inputVolBar").style.width = (currentInputVol * 100).toFixed(1) + "%";
+      document.getElementById("outputVolVal").textContent = currentOutputVol.toFixed(2);
+      document.getElementById("outputVolBar").style.width = (currentOutputVol * 100).toFixed(1) + "%";
+      if (appState.autoVolumes) {
+        document.getElementById("inputVolSlider").value = currentInputVol.toFixed(2);
+        document.getElementById("outputVolSlider").value = currentOutputVol.toFixed(2);
+      }
+
+      // Draw WebGL
+      gl.viewport(0, 0, canvas.width, canvas.height);
+      gl.clearColor(0, 0, 0, 0);
+      gl.clear(gl.COLOR_BUFFER_BIT);
+
+      gl.uniform2f(uniforms.uRes, canvas.width, canvas.height);
+      gl.uniform1f(uniforms.uInput, currentInputVol);
+      gl.uniform1f(uniforms.uOutput, currentOutputVol);
+
+      for (const p of SHDR06_PARAMS) {
+        const val = p.integrate ? integratedClock : currentParams[p.key];
+        gl.uniform1f(uniforms["uP_" + p.key], val);
+      }
+
+      gl.uniform3fv(uniforms.uC_tint, currentColors.tint);
+      gl.uniform3fv(uniforms.uC_sheen, currentColors.sheen);
+
+      gl.drawArrays(gl.TRIANGLES, 0, 6);
+    }
+
+    // =========================================================================
+    // Boot
+    // =========================================================================
+    window.addEventListener("load", () => {
+      buildParamSliders();
+      buildWrapperGrid();
+      bindEvents();
+      syncStateButtons();
+      syncParamSliders();
+      syncColorInputs();
+      syncAppearanceUI();
+      resizeCanvas();
+      renderWrapper();
+
+      if (initWebGL()) {
+        if (rafId) cancelAnimationFrame(rafId);
+        rafId = requestAnimationFrame(renderFrame);
+      }
+    });
+  </script>
+</body>
+</html>

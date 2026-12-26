@@ -13,7 +13,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.middleware.gzip import GZipMiddleware
 from .core.config import ALLOWED_ORIGINS, AUTOSAVE_INTERVAL_SEC, REQUIRE_AUTH
 from .api.dependencies import persist_all, persist_user, repo
-from .api.routes import auth, market_data, replay, trading, workspace
+from .api.routes import alerts, analysis, auth, backtest, calendar, chart_panes, compare, custom_indicators, layouts, market_data, replay, trading, workspace
 
 log = logging.getLogger("replaydesk.persistence")
 
@@ -32,6 +32,7 @@ async def lifespan(_app: FastAPI):
     try:
         repo.purge_expired_tokens()
         repo.purge_stale_state()
+        repo.purge_stale_snapshots()
     except Exception:
         log.exception("Retention cleanup failed")
     task = asyncio.create_task(_autosave_loop())
@@ -63,6 +64,14 @@ app.include_router(market_data.router)
 app.include_router(replay.router)
 app.include_router(trading.router)
 app.include_router(workspace.router)
+app.include_router(backtest.router)
+app.include_router(alerts.router)
+app.include_router(analysis.router)
+app.include_router(calendar.router)
+app.include_router(custom_indicators.router)
+app.include_router(layouts.router)
+app.include_router(chart_panes.router)
+app.include_router(compare.router)
 
 
 # Trades, orders, positions and account resets are saved the moment they happen (not just on the 5s autosave tick).

@@ -1,0 +1,874 @@
+<!DOCTYPE html>
+<html lang="en" class="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>SHDR-02 — Orbkit WebGL Shader Preview</title>
+  <script src="https://cdn.tailwindcss.com/3.4.17"></script>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet" />
+  <script>
+    tailwind.config = {
+      darkMode: 'class',
+      theme: {
+        extend: {
+          fontFamily: {
+            sans: ['Inter', 'system-ui', 'sans-serif'],
+            mono: ['JetBrains Mono', 'ui-monospace', 'monospace'],
+          },
+        },
+      },
+    };
+  </script>
+  <style>
+    * { box-sizing: border-box; }
+    html, body { height: 100%; margin: 0; font-family: 'Inter', system-ui, sans-serif; }
+
+    input[type="range"].orb-slider {
+      -webkit-appearance: none;
+      appearance: none;
+      width: 100%;
+      height: 5px;
+      border-radius: 999px;
+      background: rgba(148, 163, 184, 0.25);
+      outline: none;
+      cursor: pointer;
+    }
+    input[type="range"].orb-slider::-webkit-slider-thumb {
+      -webkit-appearance: none;
+      appearance: none;
+      width: 14px;
+      height: 14px;
+      border-radius: 50%;
+      background: #f8fafc;
+      border: 2px solid #a855f7;
+      box-shadow: 0 1px 4px rgba(0, 0, 0, 0.45);
+      transition: transform 0.12s ease;
+    }
+    input[type="range"].orb-slider::-webkit-slider-thumb:hover { transform: scale(1.15); }
+    input[type="range"].orb-slider::-moz-range-thumb {
+      width: 14px;
+      height: 14px;
+      border-radius: 50%;
+      background: #f8fafc;
+      border: 2px solid #a855f7;
+      box-shadow: 0 1px 4px rgba(0, 0, 0, 0.45);
+    }
+
+    .stage-bg-dark {
+      background-color: #09090b;
+      background-image: radial-gradient(rgba(255, 255, 255, 0.07) 1px, transparent 1px);
+      background-size: 24px 24px;
+    }
+    .stage-bg-midnight {
+      background: radial-gradient(circle at 50% 45%, #16132b 0%, #07060f 75%);
+    }
+    .stage-bg-light {
+      background-color: #f4f4f5;
+      background-image: radial-gradient(rgba(0, 0, 0, 0.09) 1px, transparent 1px);
+      background-size: 24px 24px;
+    }
+
+    .orb-wrapper-glass {
+      border-radius: 9999px;
+      background: linear-gradient(145deg, rgba(255,255,255,0.14), rgba(255,255,255,0.03));
+      border: 1px solid rgba(255,255,255,0.22);
+      box-shadow: inset 0 1px 18px rgba(255,255,255,0.18), 0 18px 48px rgba(0,0,0,0.45);
+      backdrop-filter: blur(8px);
+    }
+    .orb-wrapper-scanlines {
+      background-image: repeating-linear-gradient(
+        to bottom, transparent 0px, transparent 3px, var(--wrap-color-soft) 3px, var(--wrap-color-soft) 4px
+      );
+      border-radius: 9999px;
+    }
+    .orb-wrapper-halftone {
+      background-image: radial-gradient(var(--wrap-color-soft) 1.25px, transparent 1.25px);
+      background-size: 8px 8px;
+      border-radius: 9999px;
+    }
+
+    .thin-scroll::-webkit-scrollbar { width: 6px; height: 6px; }
+    .thin-scroll::-webkit-scrollbar-track { background: transparent; }
+    .thin-scroll::-webkit-scrollbar-thumb { background: rgba(148, 163, 184, 0.25); border-radius: 999px; }
+  </style>
+</head>
+<body class="bg-zinc-950 text-zinc-100 antialiased selection:bg-purple-500/30">
+  <div class="min-h-screen flex flex-col lg:h-screen lg:overflow-hidden">
+    <!-- Top Bar -->
+    <header class="flex items-center justify-between gap-3 px-4 sm:px-6 h-14 border-b border-zinc-800/80 bg-zinc-950/90 backdrop-blur shrink-0">
+      <div class="flex items-center gap-3 min-w-0">
+        <div class="flex items-center gap-2">
+          <span class="inline-flex h-2.5 w-2.5 rounded-full bg-purple-400 shadow-[0_0_10px_rgba(192,132,252,0.9)]"></span>
+          <span class="font-semibold tracking-tight text-sm sm:text-base text-zinc-100">SHDR-02</span>
+        </div>
+        <span class="hidden sm:inline-block text-xs px-2 py-0.5 rounded-full bg-zinc-800/90 text-zinc-400 border border-zinc-700/70 font-mono">
+          Rocaille Scrollwork
+        </span>
+        <span id="fpsBadge" class="hidden md:inline-block text-[11px] font-mono text-zinc-500">60 fps</span>
+      </div>
+
+      <div class="flex items-center gap-2">
+        <button id="pauseBtn" type="button"
+          class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium bg-zinc-900 hover:bg-zinc-800 text-zinc-200 border border-zinc-800 transition">
+          <span id="pauseLabel">Pause</span>
+        </button>
+        <button id="resetBtn" type="button"
+          class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium bg-zinc-900 hover:bg-zinc-800 text-zinc-300 border border-zinc-800 transition">
+          Reset
+        </button>
+        <button id="copyJsxBtn" type="button"
+          class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium bg-purple-600 hover:bg-purple-500 text-white transition shadow-sm">
+          Copy JSX
+        </button>
+      </div>
+    </header>
+
+    <!-- Main Workspace -->
+    <div class="flex-1 flex flex-col lg:flex-row min-h-0">
+      <!-- Stage -->
+      <main id="stageArea" class="stage-bg-dark relative flex-1 flex flex-col items-center justify-between p-5 sm:p-8 min-h-[440px] lg:min-h-0 overflow-hidden transition-colors duration-300">
+        <!-- Backdrop + Size -->
+        <div class="w-full max-w-2xl flex flex-wrap items-center justify-between gap-2 z-10">
+          <div class="inline-flex items-center gap-1 p-1 rounded-xl bg-zinc-900/80 border border-zinc-800/80 backdrop-blur-md">
+            <button type="button" data-bg="dark" class="bg-pill px-2.5 py-1 rounded-lg text-[11px] font-medium bg-zinc-800 text-zinc-100 transition">Dark</button>
+            <button type="button" data-bg="midnight" class="bg-pill px-2.5 py-1 rounded-lg text-[11px] font-medium text-zinc-400 hover:text-zinc-200 transition">Midnight</button>
+            <button type="button" data-bg="light" class="bg-pill px-2.5 py-1 rounded-lg text-[11px] font-medium text-zinc-400 hover:text-zinc-200 transition">Light</button>
+          </div>
+
+          <div class="inline-flex items-center gap-1 p-1 rounded-xl bg-zinc-900/80 border border-zinc-800/80 backdrop-blur-md">
+            <button type="button" data-size="200" class="size-pill px-2.5 py-1 rounded-lg text-[11px] font-mono text-zinc-400 hover:text-zinc-200 transition">200px</button>
+            <button type="button" data-size="280" class="size-pill px-2.5 py-1 rounded-lg text-[11px] font-mono bg-zinc-800 text-zinc-100 transition">280px</button>
+            <button type="button" data-size="360" class="size-pill px-2.5 py-1 rounded-lg text-[11px] font-mono text-zinc-400 hover:text-zinc-200 transition">360px</button>
+          </div>
+        </div>
+
+        <!-- Orb Centerpiece -->
+        <div class="relative flex items-center justify-center my-6 select-none">
+          <div id="ambientHalo" class="pointer-events-none absolute rounded-full blur-3xl opacity-25 transition-colors duration-500"
+               style="width: 310px; height: 310px; background: radial-gradient(circle, #c084fc 0%, transparent 70%);"></div>
+
+          <div id="orbFrame" class="relative flex items-center justify-center transition-all duration-200"
+               style="width: 280px; height: 280px; --wrap-color: #a1a1aa; --wrap-color-soft: #a1a1aa33;">
+            <canvas id="orbCanvas" class="block w-full h-full rounded-full cursor-pointer" title="Click to cycle state"></canvas>
+            <svg id="wrapperSvg" class="pointer-events-none absolute inset-0 w-full h-full overflow-visible" viewBox="0 0 280 280" aria-hidden="true"></svg>
+            <div id="wrapperTexture" class="pointer-events-none absolute inset-[5%] hidden"></div>
+          </div>
+
+          <div id="webglError" class="hidden max-w-sm text-center p-5 rounded-2xl bg-zinc-900/90 border border-red-500/40 text-sm text-zinc-300">
+            <p class="font-semibold text-red-400 mb-1">WebGL unavailable</p>
+            <p id="webglErrorMsg" class="text-xs text-zinc-400">Could not initialize WebGL for SHDR-02.</p>
+          </div>
+        </div>
+
+        <!-- State Switcher & Attribution -->
+        <div class="w-full max-w-xl flex flex-col items-center gap-3 z-10">
+          <div class="inline-flex items-center gap-1 p-1.5 rounded-2xl bg-zinc-900/90 border border-zinc-800 shadow-lg backdrop-blur-md">
+            <button type="button" data-state="idle"
+              class="state-btn px-4 sm:px-5 py-2 rounded-xl text-xs sm:text-sm font-medium transition-all flex items-center gap-2 bg-zinc-100 text-zinc-950 shadow">
+              <span class="w-2 h-2 rounded-full bg-zinc-400"></span>
+              Idle
+            </button>
+            <button type="button" data-state="thinking"
+              class="state-btn px-4 sm:px-5 py-2 rounded-xl text-xs sm:text-sm font-medium transition-all flex items-center gap-2 text-zinc-400 hover:text-zinc-100">
+              <span class="w-2 h-2 rounded-full bg-purple-400"></span>
+              Thinking
+            </button>
+            <button type="button" data-state="speaking"
+              class="state-btn px-4 sm:px-5 py-2 rounded-xl text-xs sm:text-sm font-medium transition-all flex items-center gap-2 text-zinc-400 hover:text-zinc-100">
+              <span class="w-2 h-2 rounded-full bg-amber-400"></span>
+              Speaking
+            </button>
+          </div>
+
+          <p id="stateCaption" class="text-center text-xs text-zinc-400 max-w-md leading-relaxed">
+            Calm: slow evolution with open ten-layer scrollwork mapped stereographically onto the dome.
+          </p>
+          <p class="text-[11px] text-zinc-500 text-center">
+            Shader by <span class="text-zinc-400 font-medium">@XorDev</span> (non-commercial use only, with attribution) · Orbkit SHDR-02
+          </p>
+        </div>
+      </main>
+
+      <!-- Inspector -->
+      <aside class="w-full lg:w-[370px] xl:w-[390px] border-t lg:border-t-0 lg:border-l border-zinc-800/90 bg-zinc-950 flex flex-col min-h-0 shrink-0">
+        <div class="grid grid-cols-3 gap-1 p-2 border-b border-zinc-800/80 bg-zinc-950 shrink-0">
+          <button type="button" data-tab="params" class="tab-btn py-2 rounded-lg text-xs font-medium bg-zinc-800/90 text-zinc-100 transition">Parameters</button>
+          <button type="button" data-tab="appearance" class="tab-btn py-2 rounded-lg text-xs font-medium text-zinc-400 hover:text-zinc-200 transition">Wrappers</button>
+          <button type="button" data-tab="volumes" class="tab-btn py-2 rounded-lg text-xs font-medium text-zinc-400 hover:text-zinc-200 transition">Volumes</button>
+        </div>
+
+        <div class="flex-1 overflow-y-auto thin-scroll p-4 space-y-5">
+          <!-- Parameters -->
+          <section id="tab-params" class="space-y-4">
+            <div class="flex items-center justify-between">
+              <p class="text-xs text-zinc-400">
+                Active preset: <span id="activeStateLabel" class="font-mono text-zinc-200">idle</span>
+              </p>
+              <span id="overrideBadge" class="hidden text-[10px] font-mono px-2 py-0.5 rounded-full bg-purple-500/15 text-purple-300 border border-purple-500/30">
+                modified
+              </span>
+            </div>
+            <div id="paramSliders" class="space-y-3.5"></div>
+          </section>
+
+          <!-- Wrappers & Size -->
+          <section id="tab-appearance" class="hidden space-y-5">
+            <div class="space-y-3">
+              <div class="flex items-center justify-between">
+                <h2 class="text-xs font-semibold uppercase tracking-wider text-zinc-400">Wrapper</h2>
+                <span id="wrapperLabel" class="text-[11px] font-mono text-zinc-500">none</span>
+              </div>
+              <div id="wrapperGrid" class="grid grid-cols-3 gap-1.5"></div>
+              <label class="flex items-center justify-between p-3 rounded-xl bg-zinc-900/80 border border-zinc-800">
+                <span class="text-xs text-zinc-300 font-medium">Wrapper color</span>
+                <div class="flex items-center gap-2">
+                  <input id="wrapperColor" type="color" value="#a1a1aa" class="w-7 h-7 rounded-md bg-transparent border border-zinc-700 cursor-pointer p-0.5" />
+                  <span id="wrapperColorHex" class="text-xs font-mono text-zinc-400">#a1a1aa</span>
+                </div>
+              </label>
+            </div>
+
+            <div class="p-3 rounded-xl bg-zinc-900/80 border border-zinc-800 space-y-2">
+              <div class="flex items-center justify-between text-xs">
+                <span class="text-zinc-300">Orb size</span>
+                <span id="sizeReadout" class="font-mono text-zinc-400">280 px</span>
+              </div>
+              <input id="sizeSlider" type="range" min="140" max="420" step="4" value="280" class="orb-slider" />
+            </div>
+          </section>
+
+          <!-- Volumes -->
+          <section id="tab-volumes" class="hidden space-y-4">
+            <div class="p-3.5 rounded-xl bg-zinc-900/80 border border-zinc-800 flex items-center justify-between">
+              <div>
+                <p class="text-xs font-semibold text-zinc-200">Synthesized State Volumes</p>
+                <p class="text-[11px] text-zinc-400 mt-0.5">Auto-drives <code class="font-mono">uInput</code> &amp; <code class="font-mono">uOutput</code></p>
+              </div>
+              <button id="autoVolToggle" type="button" role="switch" aria-checked="true"
+                class="relative inline-flex h-6 w-11 shrink-0 cursor-pointer rounded-full bg-purple-600 transition-colors">
+                <span id="autoVolKnob" class="pointer-events-none inline-block h-5 w-5 translate-x-5 transform rounded-full bg-white shadow transition mt-0.5"></span>
+              </button>
+            </div>
+
+            <div class="p-3.5 rounded-xl bg-zinc-900/80 border border-zinc-800 space-y-2.5">
+              <div class="flex items-center justify-between text-xs">
+                <span class="font-medium text-zinc-200">Input Volume (<code class="font-mono">uInput</code>)</span>
+                <span id="inputVolVal" class="font-mono text-purple-300">0.00</span>
+              </div>
+              <div class="h-1.5 w-full rounded-full bg-zinc-800 overflow-hidden">
+                <div id="inputVolBar" class="h-full bg-purple-400 rounded-full" style="width: 0%"></div>
+              </div>
+              <input id="inputVolSlider" type="range" min="0" max="1" step="0.01" value="0" class="orb-slider" />
+              <p class="text-[11px] text-zinc-500">Swells radius &amp; tightens warp frequency (+35%)</p>
+            </div>
+
+            <div class="p-3.5 rounded-xl bg-zinc-900/80 border border-zinc-800 space-y-2.5">
+              <div class="flex items-center justify-between text-xs">
+                <span class="font-medium text-zinc-200">Output Volume (<code class="font-mono">uOutput</code>)</span>
+                <span id="outputVolVal" class="font-mono text-amber-300">0.20</span>
+              </div>
+              <div class="h-1.5 w-full rounded-full bg-zinc-800 overflow-hidden">
+                <div id="outputVolBar" class="h-full bg-amber-400 rounded-full" style="width: 20%"></div>
+              </div>
+              <input id="outputVolSlider" type="range" min="0" max="1" step="0.01" value="0.2" class="orb-slider" />
+              <p class="text-[11px] text-zinc-500">Brightens exposure gain (<code class="font-mono">0.75 + 0.7 * uOutput</code>)</p>
+            </div>
+          </section>
+        </div>
+      </aside>
+    </div>
+  </div>
+
+  <!-- Toast -->
+  <div id="toast" class="pointer-events-none fixed bottom-5 left-1/2 -translate-x-1/2 px-4 py-2 rounded-xl bg-zinc-100 text-zinc-950 text-xs font-medium shadow-xl opacity-0 transition-opacity duration-200 z-50">
+    Copied
+  </div>
+
+  <script>
+    // =========================================================================
+    // SHDR-02 Exact Specification (from shdr-02.tsx)
+    // =========================================================================
+    const SHDR02_PARAMS = [
+      { key: "speed",     label: "Anim speed",      min: 0.015, max: 10,    step: 0.05,  default: 0.5,  integrate: true },
+      { key: "swirl",     label: "Swirl",           min: 0,     max: 3,     step: 0.015, default: 0.06 },
+      { key: "radius",    label: "Radius",          min: 0.15,  max: 3,     step: 0.015, default: 0.9 },
+      { key: "swell",     label: "Input swell",     min: 0,     max: 1,     step: 0.01,  default: 0.06 },
+      { key: "zoom",      label: "Pattern zoom",    min: 0.15,  max: 40,    step: 0.2,   default: 4.4 },
+      { key: "bulge",     label: "Sphere bulge",    min: 0,     max: 10,    step: 0.05,  default: 0.35 },
+      { key: "warpFreq",  label: "Warp frequency",  min: 0.05,  max: 10,    step: 0.05,  default: 1.5 },
+      { key: "hueShift",  label: "Hue shift",       min: 0,     max: 6.283, step: 0.05,  default: 0 },
+      { key: "coreClamp", label: "Flare size",      min: 0.003, max: 3,     step: 0.015, default: 0.12 },
+      { key: "falloff",   label: "Fill",            min: 0.05,  max: 4,     step: 0.05,  default: 1 },
+      { key: "gain",      label: "Exposure",        min: 0.015, max: 10,    step: 0.05,  default: 0.55 },
+      { key: "rim",       label: "Rim light",       min: 0,     max: 3,     step: 0.015, default: 0.12 },
+      { key: "rimPow",    label: "Rim tightness",   min: 0.15,  max: 15,    step: 0.1,   default: 2.2 },
+      { key: "alphaGain", label: "Alpha gain",      min: 0.05,  max: 15,    step: 0.1,   default: 2.4 },
+      { key: "baseVis",   label: "Base visibility", min: 0,     max: 1.5,   step: 0.01,  default: 0.08 }
+    ];
+
+    const STATE_PRESETS = {
+      idle: {
+        speed: 0.5, zoom: 4.4, warpFreq: 1.5, coreClamp: 0.12, falloff: 1, gain: 0.55, rim: 0.12, alphaGain: 2.4
+      },
+      thinking: {
+        speed: 0.65, zoom: 4.6, warpFreq: 1.6, coreClamp: 0.11, falloff: 0.96, gain: 0.6, rim: 0.13, alphaGain: 2.5
+      },
+      speaking: {
+        speed: 3, zoom: 4.4, warpFreq: 1.2, coreClamp: 0.07, falloff: 1.1, gain: 0.85, rim: 0.2, alphaGain: 3
+      }
+    };
+
+    const STATE_CAPTIONS = {
+      idle: "Calm: slow evolution with open ten-layer scrollwork mapped stereographically onto the dome.",
+      thinking: "Thinking: slightly denser, tighter scrollwork with a gentle lift in fill and exposure.",
+      speaking: "Speaking: speed-led rapid scrollwork with hotter knots, higher contrast, and stronger rim light."
+    };
+
+    const WRAPPERS = ["none", "glass", "ring", "dotted", "ticks", "reticle", "grid", "halftone", "scanlines"];
+
+    // =========================================================================
+    // Exact ROCAILLE_FRAG from shdr-02.tsx (with Orbkit runtime helpers)
+    // =========================================================================
+    const VERT_SRC = `
+      attribute vec2 aPos;
+      void main() {
+        gl_Position = vec4(aPos, 0.0, 1.0);
+      }
+    `;
+
+    const FRAG_SRC = `
+      precision highp float;
+
+      uniform vec2 uRes;
+      uniform float uInput;
+      uniform float uOutput;
+
+      uniform float uP_speed;
+      uniform float uP_swirl;
+      uniform float uP_radius;
+      uniform float uP_swell;
+      uniform float uP_zoom;
+      uniform float uP_bulge;
+      uniform float uP_warpFreq;
+      uniform float uP_hueShift;
+      uniform float uP_coreClamp;
+      uniform float uP_falloff;
+      uniform float uP_gain;
+      uniform float uP_rim;
+      uniform float uP_rimPow;
+      uniform float uP_alphaGain;
+      uniform float uP_baseVis;
+
+      vec2 orbUV() {
+        return (2.0 * gl_FragCoord.xy - uRes) / min(uRes.x, uRes.y);
+      }
+
+      vec3 tanh3(vec3 x) {
+        vec3 e = exp(2.0 * clamp(x, -10.0, 10.0));
+        return (e - 1.0) / (e + 1.0);
+      }
+
+      #define LAYERS 10
+      #define WARP 9
+
+      void main() {
+        vec2 uv = orbUV();
+        float R = uP_radius + uP_swell * uInput;
+        float r2d = length(uv);
+        float mask = 1.0 - smoothstep(-0.012, 0.012, r2d - R);
+        float nr = clamp(r2d / max(R, 0.001), 0.0, 1.0);
+        float z = sqrt(max(1.0 - nr * nr, 0.0));
+        float animTime = uP_speed;
+        vec3 sp = vec3(uv / max(R, 0.001), z);
+
+        vec2 p = sp.xy / (sp.z + 1.0 + uP_bulge) * uP_zoom;
+        float sw = animTime * uP_swirl;
+        p = mat2(cos(sw), -sin(sw), sin(sw), cos(sw)) * p;
+
+        float warpFreq = uP_warpFreq * (1.0 + 0.35 * uInput);
+        float gain = uP_gain * (0.75 + 0.7 * uOutput);
+        vec4 acc = vec4(0.0);
+
+        for (int i = 1; i <= LAYERS; i++) {
+          float fi = float(i);
+          vec2 v = p;
+          for (int j = 1; j <= WARP; j++) {
+            float f = float(j);
+            v += sin(v.yx * f * warpFreq + fi + animTime) / f;
+          }
+          float rad = pow(max(length(v), uP_coreClamp), uP_falloff);
+          acc += (cos(fi + vec4(0.0, 1.0, 2.0, 3.0) + uP_hueShift) + 1.0) / 6.0 / rad;
+        }
+
+        vec3 col = tanh3(acc.rgb * acc.rgb * gain);
+        float fresnel = pow(1.0 - z, uP_rimPow);
+        col += vec3(fresnel) * uP_rim;
+        float lum = dot(col, vec3(0.2126, 0.7152, 0.0722));
+        float visibility = clamp(lum * uP_alphaGain + uP_baseVis + fresnel * 0.25, 0.0, 1.0);
+
+        float a = mask * visibility;
+        gl_FragColor = vec4(col * a, a);
+      }
+    `;
+
+    // =========================================================================
+    // App State
+    // =========================================================================
+    const appState = {
+      orbState: "idle",
+      paused: false,
+      size: 280,
+      wrapper: "none",
+      wrapperColor: "#a1a1aa",
+      autoVolumes: true,
+      manualInputVol: 0,
+      manualOutputVol: 0.2,
+      overrides: {}
+    };
+
+    function getTargetParams() {
+      const preset = STATE_PRESETS[appState.orbState] || {};
+      const out = {};
+      for (const p of SHDR02_PARAMS) {
+        if (appState.overrides[p.key] !== undefined) out[p.key] = appState.overrides[p.key];
+        else if (preset[p.key] !== undefined) out[p.key] = preset[p.key];
+        else out[p.key] = p.default;
+      }
+      return out;
+    }
+
+    const currentParams = getTargetParams();
+    let integratedClock = 0;
+    let currentInputVol = 0;
+    let currentOutputVol = 0.2;
+
+    // =========================================================================
+    // WebGL Setup
+    // =========================================================================
+    const canvas = document.getElementById("orbCanvas");
+    const gl = canvas.getContext("webgl", { alpha: true, premultipliedAlpha: true, antialias: true });
+    let program = null;
+    const uniforms = {};
+
+    function initWebGL() {
+      if (!gl) {
+        document.getElementById("orbFrame").classList.add("hidden");
+        document.getElementById("webglError").classList.remove("hidden");
+        return false;
+      }
+      try {
+        const mk = (type, src) => {
+          const sh = gl.createShader(type);
+          gl.shaderSource(sh, src);
+          gl.compileShader(sh);
+          if (!gl.getShaderParameter(sh, gl.COMPILE_STATUS)) {
+            throw new Error(gl.getShaderInfoLog(sh) || "Compile failed");
+          }
+          return sh;
+        };
+        program = gl.createProgram();
+        gl.attachShader(program, mk(gl.VERTEX_SHADER, VERT_SRC));
+        gl.attachShader(program, mk(gl.FRAGMENT_SHADER, FRAG_SRC));
+        gl.linkProgram(program);
+        if (!gl.getProgramParameter(program, gl.LINK_STATUS)) {
+          throw new Error(gl.getProgramInfoLog(program) || "Link failed");
+        }
+        gl.useProgram(program);
+
+        const buf = gl.createBuffer();
+        gl.bindBuffer(gl.ARRAY_BUFFER, buf);
+        gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1,-1, 1,-1, -1,1, -1,1, 1,-1, 1,1]), gl.STATIC_DRAW);
+        const loc = gl.getAttribLocation(program, "aPos");
+        gl.enableVertexAttribArray(loc);
+        gl.vertexAttribPointer(loc, 2, gl.FLOAT, false, 0, 0);
+
+        ["uRes", "uInput", "uOutput", ...SHDR02_PARAMS.map(p => "uP_" + p.key)]
+          .forEach(n => { uniforms[n] = gl.getUniformLocation(program, n); });
+        return true;
+      } catch (err) {
+        document.getElementById("orbFrame").classList.add("hidden");
+        document.getElementById("webglErrorMsg").textContent = err.message;
+        document.getElementById("webglError").classList.remove("hidden");
+        return false;
+      }
+    }
+
+    function resizeCanvas() {
+      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+      const px = Math.round(appState.size * dpr);
+      canvas.width = px;
+      canvas.height = px;
+      const frame = document.getElementById("orbFrame");
+      frame.style.width = appState.size + "px";
+      frame.style.height = appState.size + "px";
+      const halo = document.getElementById("ambientHalo");
+      halo.style.width = Math.round(appState.size * 1.12) + "px";
+      halo.style.height = Math.round(appState.size * 1.12) + "px";
+    }
+
+    function renderWrapper() {
+      const frame = document.getElementById("orbFrame");
+      const svg = document.getElementById("wrapperSvg");
+      const tex = document.getElementById("wrapperTexture");
+      const type = appState.wrapper;
+      const color = appState.wrapperColor;
+
+      frame.style.setProperty("--wrap-color", color);
+      frame.style.setProperty("--wrap-color-soft", color + "33");
+      frame.classList.remove("orb-wrapper-glass");
+      tex.className = "pointer-events-none absolute inset-[5%] hidden";
+      svg.innerHTML = "";
+
+      if (type === "none") return;
+      if (type === "glass") { frame.classList.add("orb-wrapper-glass"); return; }
+      if (type === "scanlines") {
+        tex.classList.remove("hidden"); tex.classList.add("orb-wrapper-scanlines");
+        svg.innerHTML = `<circle cx="140" cy="140" r="134" fill="none" stroke="${color}" stroke-opacity="0.45" stroke-width="1" />`;
+        return;
+      }
+      if (type === "halftone") {
+        tex.classList.remove("hidden"); tex.classList.add("orb-wrapper-halftone");
+        svg.innerHTML = `<circle cx="140" cy="140" r="134" fill="none" stroke="${color}" stroke-opacity="0.35" stroke-width="1" />`;
+        return;
+      }
+      if (type === "ring") {
+        svg.innerHTML = `<circle cx="140" cy="140" r="136" fill="none" stroke="${color}" stroke-opacity="0.65" stroke-width="1.5" /><circle cx="140" cy="140" r="144" fill="none" stroke="${color}" stroke-opacity="0.22" stroke-width="1" />`;
+        return;
+      }
+      if (type === "dotted") {
+        svg.innerHTML = `<circle cx="140" cy="140" r="138" fill="none" stroke="${color}" stroke-opacity="0.7" stroke-width="1.5" stroke-dasharray="2 6" stroke-linecap="round" />`;
+        return;
+      }
+      if (type === "ticks") {
+        let lines = "";
+        for (let i = 0; i < 48; i++) {
+          const a = (i / 48) * Math.PI * 2;
+          const maj = i % 4 === 0;
+          const r1 = maj ? 132 : 136;
+          lines += `<line x1="${(140+Math.cos(a)*r1).toFixed(1)}" y1="${(140+Math.sin(a)*r1).toFixed(1)}" x2="${(140+Math.cos(a)*144).toFixed(1)}" y2="${(140+Math.sin(a)*144).toFixed(1)}" stroke="${color}" stroke-opacity="${maj?0.8:0.35}" stroke-width="${maj?1.5:1}" />`;
+        }
+        svg.innerHTML = lines;
+        return;
+      }
+      if (type === "reticle") {
+        svg.innerHTML = `<circle cx="140" cy="140" r="138" fill="none" stroke="${color}" stroke-opacity="0.4" stroke-width="1" /><path d="M 140 0 L 140 16 M 140 264 L 140 280 M 0 140 L 16 140 M 264 140 L 280 140" stroke="${color}" stroke-opacity="0.85" stroke-width="1.5" />`;
+        return;
+      }
+      if (type === "grid") {
+        let g = `<rect x="4" y="4" width="272" height="272" rx="18" fill="none" stroke="${color}" stroke-opacity="0.4" stroke-width="1" />`;
+        for (let p = 40; p <= 240; p += 40) {
+          g += `<line x1="${p}" y1="4" x2="${p}" y2="276" stroke="${color}" stroke-opacity="0.16" stroke-width="1" /><line x1="4" y1="${p}" x2="276" y2="${p}" stroke="${color}" stroke-opacity="0.16" stroke-width="1" />`;
+        }
+        svg.innerHTML = g;
+      }
+    }
+
+    // =========================================================================
+    // UI Build & Sync
+    // =========================================================================
+    const sliderRefs = {};
+
+    function formatVal(v, step) {
+      if (step < 0.01) return v.toFixed(3);
+      if (step < 0.1) return v.toFixed(2);
+      return v.toFixed(1);
+    }
+
+    function buildUI() {
+      const container = document.getElementById("paramSliders");
+      container.innerHTML = "";
+      for (const p of SHDR02_PARAMS) {
+        const row = document.createElement("div");
+        row.className = "space-y-1.5";
+        row.innerHTML = `
+          <div class="flex items-center justify-between text-xs">
+            <label for="p_${p.key}" class="text-zinc-300 flex items-center gap-1.5">
+              <span>${p.label}</span><span class="text-[10px] font-mono text-zinc-500">${p.key}</span>
+            </label>
+            <span id="v_${p.key}" class="font-mono text-[11px] text-zinc-400"></span>
+          </div>
+          <input id="p_${p.key}" type="range" min="${p.min}" max="${p.max}" step="${p.step}" class="orb-slider" />
+        `;
+        container.appendChild(row);
+        const input = row.querySelector("input");
+        const valSpan = row.querySelector(`#v_${p.key}`);
+        input.addEventListener("input", () => {
+          const num = parseFloat(input.value);
+          appState.overrides[p.key] = num;
+          valSpan.textContent = formatVal(num, p.step);
+          valSpan.classList.add("text-purple-300");
+          document.getElementById("overrideBadge").classList.remove("hidden");
+        });
+        sliderRefs[p.key] = { input, valSpan, spec: p };
+      }
+
+      const grid = document.getElementById("wrapperGrid");
+      grid.innerHTML = "";
+      for (const w of WRAPPERS) {
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.dataset.wrapper = w;
+        btn.textContent = w;
+        btn.className = "wrapper-btn px-2 py-2 rounded-lg text-xs font-mono border transition capitalize";
+        btn.addEventListener("click", () => {
+          appState.wrapper = w;
+          syncUI();
+          renderWrapper();
+        });
+        grid.appendChild(btn);
+      }
+    }
+
+    function syncUI() {
+      const targets = getTargetParams();
+      for (const p of SHDR02_PARAMS) {
+        const ref = sliderRefs[p.key];
+        ref.input.value = String(targets[p.key]);
+        ref.valSpan.textContent = formatVal(targets[p.key], p.step);
+        const mod = appState.overrides[p.key] !== undefined;
+        ref.valSpan.classList.toggle("text-purple-300", mod);
+        ref.valSpan.classList.toggle("text-zinc-400", !mod);
+      }
+      document.getElementById("activeStateLabel").textContent = appState.orbState;
+      document.getElementById("overrideBadge").classList.toggle("hidden", Object.keys(appState.overrides).length === 0);
+
+      document.querySelectorAll(".state-btn").forEach(btn => {
+        const active = btn.dataset.state === appState.orbState;
+        btn.classList.toggle("bg-zinc-100", active);
+        btn.classList.toggle("text-zinc-950", active);
+        btn.classList.toggle("shadow", active);
+        btn.classList.toggle("text-zinc-400", !active);
+      });
+      document.getElementById("stateCaption").textContent = STATE_CAPTIONS[appState.orbState];
+
+      document.getElementById("wrapperLabel").textContent = appState.wrapper;
+      document.querySelectorAll(".wrapper-btn").forEach(btn => {
+        const active = btn.dataset.wrapper === appState.wrapper;
+        btn.classList.toggle("bg-purple-600/20", active);
+        btn.classList.toggle("border-purple-500/60", active);
+        btn.classList.toggle("text-purple-200", active);
+        btn.classList.toggle("bg-zinc-900/70", !active);
+        btn.classList.toggle("border-zinc-800", !active);
+        btn.classList.toggle("text-zinc-400", !active);
+      });
+
+      document.getElementById("sizeSlider").value = String(appState.size);
+      document.getElementById("sizeReadout").textContent = appState.size + " px";
+      document.querySelectorAll(".size-pill").forEach(b => {
+        const on = Number(b.dataset.size) === appState.size;
+        b.classList.toggle("bg-zinc-800", on);
+        b.classList.toggle("text-zinc-100", on);
+        b.classList.toggle("text-zinc-400", !on);
+      });
+    }
+
+    function showToast(msg) {
+      const t = document.getElementById("toast");
+      t.textContent = msg;
+      t.classList.remove("opacity-0");
+      t.classList.add("opacity-100");
+      clearTimeout(t._id);
+      t._id = setTimeout(() => { t.classList.remove("opacity-100"); t.classList.add("opacity-0"); }, 2000);
+    }
+
+    function copyText(text) {
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(text).then(() => showToast("Copied <Shdr02 /> JSX"), () => fallbackCopy(text));
+      } else fallbackCopy(text);
+    }
+
+    function fallbackCopy(text) {
+      const ta = document.createElement("textarea");
+      ta.value = text; ta.style.position = "fixed"; ta.style.opacity = "0";
+      document.body.appendChild(ta); ta.select();
+      try { document.execCommand("copy"); showToast("Copied <Shdr02 /> JSX"); } catch (e) {}
+      document.body.removeChild(ta);
+    }
+
+    function bindEvents() {
+      document.querySelectorAll(".state-btn").forEach(btn => {
+        btn.addEventListener("click", () => { appState.orbState = btn.dataset.state; syncUI(); });
+      });
+      canvas.addEventListener("click", () => {
+        const order = ["idle", "thinking", "speaking"];
+        appState.orbState = order[(order.indexOf(appState.orbState) + 1) % 3];
+        syncUI();
+      });
+
+      document.querySelectorAll(".tab-btn").forEach(btn => {
+        btn.addEventListener("click", () => {
+          const tab = btn.dataset.tab;
+          document.querySelectorAll(".tab-btn").forEach(b => {
+            const on = b.dataset.tab === tab;
+            b.classList.toggle("bg-zinc-800/90", on);
+            b.classList.toggle("text-zinc-100", on);
+            b.classList.toggle("text-zinc-400", !on);
+          });
+          ["params", "appearance", "volumes"].forEach(id => {
+            document.getElementById("tab-" + id).classList.toggle("hidden", id !== tab);
+          });
+        });
+      });
+
+      document.querySelectorAll(".bg-pill").forEach(btn => {
+        btn.addEventListener("click", () => {
+          const bg = btn.dataset.bg;
+          const stage = document.getElementById("stageArea");
+          stage.classList.remove("stage-bg-dark", "stage-bg-midnight", "stage-bg-light");
+          stage.classList.add("stage-bg-" + bg);
+          document.getElementById("stateCaption").classList.toggle("text-zinc-600", bg === "light");
+          document.getElementById("stateCaption").classList.toggle("text-zinc-400", bg !== "light");
+          document.querySelectorAll(".bg-pill").forEach(b => {
+            const on = b.dataset.bg === bg;
+            b.classList.toggle("bg-zinc-800", on);
+            b.classList.toggle("text-zinc-100", on);
+            b.classList.toggle("text-zinc-400", !on);
+          });
+        });
+      });
+
+      document.querySelectorAll(".size-pill").forEach(btn => {
+        btn.addEventListener("click", () => { appState.size = Number(btn.dataset.size); resizeCanvas(); syncUI(); });
+      });
+      document.getElementById("sizeSlider").addEventListener("input", e => {
+        appState.size = Number(e.target.value); resizeCanvas(); syncUI();
+      });
+      document.getElementById("wrapperColor").addEventListener("input", e => {
+        appState.wrapperColor = e.target.value;
+        document.getElementById("wrapperColorHex").textContent = e.target.value;
+        renderWrapper();
+      });
+
+      document.getElementById("pauseBtn").addEventListener("click", () => {
+        appState.paused = !appState.paused;
+        document.getElementById("pauseLabel").textContent = appState.paused ? "Resume" : "Pause";
+      });
+      document.getElementById("resetBtn").addEventListener("click", () => {
+        appState.overrides = {}; syncUI(); showToast("Reset to " + appState.orbState + " preset");
+      });
+
+      document.getElementById("copyJsxBtn").addEventListener("click", () => {
+        const lines = [`<Shdr02`, `  size={${appState.size}}`, `  state="${appState.orbState}"`];
+        if (Object.keys(appState.overrides).length > 0) {
+          const pairs = Object.entries(appState.overrides).map(([k, v]) => `${k}: ${Number(v.toFixed(3))}`).join(", ");
+          lines.push(`  params={{ ${pairs} }}`);
+        }
+        if (appState.wrapper !== "none") {
+          lines.push(`  wrapper="${appState.wrapper}"`);
+          lines.push(`  wrapperColor="${appState.wrapperColor}"`);
+        }
+        lines.push(`/>`);
+        copyText(lines.join("\n"));
+      });
+
+      const syncAutoToggle = () => {
+        const btn = document.getElementById("autoVolToggle");
+        const knob = document.getElementById("autoVolKnob");
+        btn.setAttribute("aria-checked", String(appState.autoVolumes));
+        btn.classList.toggle("bg-purple-600", appState.autoVolumes);
+        btn.classList.toggle("bg-zinc-700", !appState.autoVolumes);
+        knob.classList.toggle("translate-x-5", appState.autoVolumes);
+        knob.classList.toggle("translate-x-0.5", !appState.autoVolumes);
+      };
+      document.getElementById("autoVolToggle").addEventListener("click", () => {
+        appState.autoVolumes = !appState.autoVolumes; syncAutoToggle();
+      });
+      document.getElementById("inputVolSlider").addEventListener("input", e => {
+        appState.autoVolumes = false; appState.manualInputVol = parseFloat(e.target.value); syncAutoToggle();
+      });
+      document.getElementById("outputVolSlider").addEventListener("input", e => {
+        appState.autoVolumes = false; appState.manualOutputVol = parseFloat(e.target.value); syncAutoToggle();
+      });
+
+      window.addEventListener("resize", resizeCanvas);
+    }
+
+    // =========================================================================
+    // Render Loop
+    // =========================================================================
+    let lastTime = 0, rafId = null, fpsFrames = 0, fpsLast = 0;
+
+    function computeVolumes(sec) {
+      if (appState.orbState === "idle") {
+        return { input: 0.02 * (0.5 + 0.5 * Math.sin(sec * 0.9)), output: 0.15 + 0.08 * Math.sin(sec * 1.1) };
+      }
+      if (appState.orbState === "thinking") {
+        return { input: 0.12 + 0.08 * Math.sin(sec * 2.1), output: 0.4 + 0.18 * Math.sin(sec * 2.9) };
+      }
+      // speaking: shdr-02 comment notes speaking synthesizes input ~0.65
+      return {
+        input: 0.62 + 0.12 * Math.sin(sec * 3.2),
+        output: Math.max(0.15, Math.min(1, 0.72 + 0.18 * Math.sin(sec * 7.5) + 0.1 * Math.cos(sec * 11.3)))
+      };
+    }
+
+    function renderFrame(now) {
+      rafId = requestAnimationFrame(renderFrame);
+      if (!lastTime) lastTime = now;
+      const dt = Math.min((now - lastTime) / 1000, 0.05);
+      lastTime = now;
+
+      fpsFrames++;
+      if (now - fpsLast >= 500) {
+        document.getElementById("fpsBadge").textContent = Math.round((fpsFrames * 1000) / (now - fpsLast)) + " fps";
+        fpsFrames = 0; fpsLast = now;
+      }
+
+      if (appState.paused || !program) return;
+
+      const k = 1 - Math.exp(-dt * 7.5);
+      const targets = getTargetParams();
+      for (const p of SHDR02_PARAMS) {
+        currentParams[p.key] += (targets[p.key] - currentParams[p.key]) * k;
+      }
+
+      integratedClock += dt * currentParams.speed;
+
+      let tIn = appState.manualInputVol;
+      let tOut = appState.manualOutputVol;
+      if (appState.autoVolumes) {
+        const v = computeVolumes(now * 0.001);
+        tIn = v.input; tOut = v.output;
+      }
+      currentInputVol += (tIn - currentInputVol) * (1 - Math.exp(-dt * 10));
+      currentOutputVol += (tOut - currentOutputVol) * (1 - Math.exp(-dt * 10));
+
+      document.getElementById("inputVolVal").textContent = currentInputVol.toFixed(2);
+      document.getElementById("inputVolBar").style.width = (currentInputVol * 100).toFixed(1) + "%";
+      document.getElementById("outputVolVal").textContent = currentOutputVol.toFixed(2);
+      document.getElementById("outputVolBar").style.width = (currentOutputVol * 100).toFixed(1) + "%";
+      if (appState.autoVolumes) {
+        document.getElementById("inputVolSlider").value = currentInputVol.toFixed(2);
+        document.getElementById("outputVolSlider").value = currentOutputVol.toFixed(2);
+      }
+
+      gl.viewport(0, 0, canvas.width, canvas.height);
+      gl.clearColor(0, 0, 0, 0);
+      gl.clear(gl.COLOR_BUFFER_BIT);
+
+      gl.uniform2f(uniforms.uRes, canvas.width, canvas.height);
+      gl.uniform1f(uniforms.uInput, currentInputVol);
+      gl.uniform1f(uniforms.uOutput, currentOutputVol);
+      for (const p of SHDR02_PARAMS) {
+        gl.uniform1f(uniforms["uP_" + p.key], p.integrate ? integratedClock : currentParams[p.key]);
+      }
+
+      gl.drawArrays(gl.TRIANGLES, 0, 6);
+    }
+
+    window.addEventListener("load", () => {
+      buildUI();
+      bindEvents();
+      syncUI();
+      resizeCanvas();
+      renderWrapper();
+      if (initWebGL()) {
+        if (rafId) cancelAnimationFrame(rafId);
+        rafId = requestAnimationFrame(renderFrame);
+      }
+    });
+  </script>
+</body>
+</html>

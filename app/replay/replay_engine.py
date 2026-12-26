@@ -3,6 +3,7 @@ import uuid
 from typing import Any, Dict, List, Optional
 from decimal import Decimal
 import numpy as np
+import pandas as pd
 
 from ..market_data.instruments import get_instrument
 from ..market_data.data_provider import MarketDataStore, HISTORY_WINDOW_SECONDS, SIX_MONTHS_SEC, THREE_YEARS_SEC
@@ -528,6 +529,24 @@ class ReplayEngine:
         payload["newly_closed_trades"] = triggered_trades
         return payload
 
+    def visible_candles(self, symbol: str, timeframe: str, max_bars: int = 1500, include_developing: bool = False):
+        """Candles for any instrument at the current replay or live cursor, never past it.
+
+        Returns (candles, mode) or None when there is no session. By default the candle still
+        forming at the cursor is left out, so alerts and volume analysis only see completed bars.
+        Uses the same visible-bar path as the chart, so the two always agree.
+        """
+        if self.clock is None:
+            return None
+        if timeframe not in SUPPORTED_TIMEFRAMES:
+            raise ValueError(f"Unsupported timeframe '{timeframe}'")
+        now = self.clock.current_ts
+        vis = self._get_visible_bars(symbol, timeframe, now)
+        candles, _ = aggregate_candles_strict(vis, timeframe, now, max_bars=max_bars)
+        if not include_developing:
+            candles = [c for c in candles if not c.get("is_developing")]
+        return candles, ("LIVE" if self.is_live else "REPLAY")
+
     def get_multi_chart_state(self) -> List[dict]:
         if self.clock is None:
             return []
@@ -573,6 +592,29 @@ class ReplayEngine:
             for cfg in self.active_indicators
         ]
         return {"candles": candles, "indicators": indicators, "has_older": has_older}
+
+    def get_close_history(self, symbols: List[str], lookback: int) -> Dict[str, pd.Series]:
+        """Closes at the chart timeframe for each symbol, up to the replay clock (no lookahead).
+
+        Uses the same visible-bar and aggregation path as the chart, so the last
+        point matches the chart's current price. Symbols without data are omitted.
+        """
+        if self.clock is None:
+            return {}
+        tf = self.clock.chart_timeframe
+        now = self.clock.current_ts
+        out: Dict[str, pd.Series] = {}
+        for sym in symbols:
+            vis = self._get_visible_bars(sym, tf, now)
+            candles, _ = aggregate_candles_strict(vis, tf, now, max_bars=lookback + 1)
+            if not candles:
+                continue
+            out[sym] = pd.Series(
+                [c["close"] for c in candles],
+                index=[c["time"] for c in candles],
+                dtype="float64",
+            )
+        return out
 
     def get_state_payload(self, max_bars: int = DEFAULT_MAX_CHART_BARS, delta_only: bool = False, since_ts: Optional[int] = None) -> dict:
         if self.clock is None:

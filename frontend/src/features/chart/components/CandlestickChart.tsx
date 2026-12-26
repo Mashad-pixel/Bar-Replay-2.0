@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { forwardRef, useCallback, useEffect, useImperativeHandle, useRef, useState } from 'react';
 import { ChevronsRight, Eye, EyeOff, Lock, Trash2, Unlock } from 'lucide-react';
 import { Candle, ChartDrawing, ChartType, DrawingTool, IndicatorOutput, OpenPosition } from '../../../types/simulator';
 import {
@@ -7,6 +7,8 @@ import {
 } from '../utils/chartMath';
 import { hitTestDrawing } from '../utils/drawingsRenderer';
 import { PillHitBox, renderChartCanvas } from '../utils/chartRenderer';
+import { ReviewOverlay, drawReviewOverlay, overlayPrices } from '../utils/reviewOverlay';
+import { drawExternalCrosshair } from '../utils/syncOverlay';
 
 interface Props {
   candles: Candle[];
@@ -30,15 +32,28 @@ interface Props {
   onModifyPosition?: (posId: string, body: { stop_loss?: number; take_profit?: number; clear_stop_loss?: boolean; clear_take_profit?: boolean }) => void;
   onClosePosition?: (posId: string) => void;
   onExecuteFromTool?: (direction: 'LONG' | 'SHORT', stopLoss: number, takeProfit: number) => void;
+  /** Read-only trade review (Bar Replay of a backtest trade). Draws entry, exit, stop and target. */
+  reviewOverlay?: ReviewOverlay | null;
+  /** Synchronization hooks used by the multi-chart workspace. Single-chart mode leaves them unset. */
+  onHoverTime?: (ts: number | null) => void;
+  onViewRange?: (range: { fromTs: number; toTs: number }) => void;
+}
+
+/** Imperative controls a workspace uses to keep several charts in step. */
+export interface CandlestickChartHandle {
+  setExternalCrosshair(ts: number | null): void;
+  applyTimeRange(range: { fromTs: number; toTs: number }, mode: { zoom: boolean; pan: boolean }): void;
+  resetView(): void;
 }
 
 const DRAW_PALETTE = ['#2962ff', '#089981', '#f23645', '#f59e0b', '#a855f7', '#d1d4dc'];
 
-export const CandlestickChart: React.FC<Props> = ({
+export const CandlestickChart = forwardRef<CandlestickChartHandle, Props>(({
   candles, indicators, chartType, precision, positions, symbol, timeframeLabel, accountBalance,
   cutMode, activeTool, drawings, compact = false,
   onSelectStartBar, hasOlder = false, onNeedOlder, onAddDrawing, onUpdateDrawing, onDeleteDrawing, onModifyPosition, onClosePosition, onExecuteFromTool,
-}) => {
+  reviewOverlay = null, onHoverTime, onViewRange,
+}, forwardedRef) => {
   const wrapRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const viewRef = useRef<ChartView>({ startIdx: 0, endIdx: 90, priceMin: 0, priceMax: 100, autoY: true, sym: '' });
@@ -50,6 +65,13 @@ export const CandlestickChart: React.FC<Props> = ({
   const [cursor, setCursor] = useState('grab');
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [showSnapBtn, setShowSnapBtn] = useState(false);
+  const externalTsRef = useRef<number | null>(null);
+  const candlesRef = useRef(candles);
+  candlesRef.current = candles;
+  const lastRangeRef = useRef('');
+  const lastHoverRef = useRef<number | null>(null);
+  const hoverCbRef = useRef({ onHoverTime, onViewRange });
+  hoverCbRef.current = { onHoverTime, onViewRange };
 
   const visibleOsc = indicators.filter((ind) => ind.visible !== false && ind.pane === 'oscillator');
   const oscHeight = visibleOsc.length > 0 ? (compact ? 68 : 98) : 0;
@@ -82,17 +104,42 @@ export const CandlestickChart: React.FC<Props> = ({
       ? drawings.map((x) => (x.id === dragRef.current.current.id ? dragRef.current.current : x))
       : drawings;
     if (v.autoY) computeAutoYRange(candles, positions, symbol, v);
+    if (v.autoY && reviewOverlay) {
+      const extra = overlayPrices(reviewOverlay);
+      if (extra.length) {
+        const pad = (Math.max(...extra) - Math.min(...extra)) * 0.08 || 1;
+        v.priceMin = Math.min(v.priceMin, Math.min(...extra) - pad);
+        v.priceMax = Math.max(v.priceMax, Math.max(...extra) + pad);
+      }
+    }
     setShowSnapBtn(candles.length > 0 && v.endIdx < candles.length - 4);
     hitBoxesRef.current = renderChartCanvas({
       cutMode, ctx, p, v, candles, indicators, chartType, precision, positions, symbol,
       accountBalance, drawings: liveDrawings, selectedId, activeTool, activeDrag: dragRef.current, hover: hoverRef.current,
     });
-  }, [candles, indicators, chartType, precision, positions, symbol, accountBalance, drawings, selectedId, activeTool, getPlot, cutMode]);
+    if (!(hoverRef.current.inside && hoverRef.current.zone === 'plot')) drawExternalCrosshair(ctx, p, v, candles, externalTsRef.current);
+    if (reviewOverlay) drawReviewOverlay(ctx, p, v, candles, reviewOverlay, precision);
+  }, [candles, indicators, chartType, precision, positions, symbol, accountBalance, drawings, selectedId, activeTool, getPlot, cutMode, reviewOverlay]);
   const rafRef = useRef(0);
   const draw = useCallback(() => {
     if (rafRef.current) return;
     rafRef.current = requestAnimationFrame(() => { rafRef.current = 0; drawNow(); });
   }, [drawNow]);
+
+  // Reports the visible time span to the workspace. Called only after a user gesture, never from a redraw,
+  // so a chart that adopted another chart's range does not echo it back.
+  const emitViewRange = useCallback(() => {
+    const c = candlesRef.current;
+    const cb = hoverCbRef.current.onViewRange;
+    if (!cb || c.length === 0) return;
+    const v = viewRef.current;
+    const fromTs = idxToTime(c, v.startIdx);
+    const toTs = idxToTime(c, v.endIdx);
+    const key = `${fromTs}:${toTs}`;
+    if (key === lastRangeRef.current) return;
+    lastRangeRef.current = key;
+    cb({ fromTs, toTs });
+  }, []);
 
   useEffect(() => {
     if (!candles.length) return;
@@ -149,10 +196,11 @@ export const CandlestickChart: React.FC<Props> = ({
         v.startIdx = anchor - next * ratio; v.endIdx = anchor + next * (1 - ratio);
       }
       draw();
+      emitViewRange();
     };
     el.addEventListener('wheel', onWheel, { passive: false });
     return () => { ro.disconnect(); el.removeEventListener('wheel', onWheel); };
-  }, [candles.length, getPlot, draw]);
+  }, [candles.length, getPlot, draw, emitViewRange]);
 
   const findPillHit = (x: number, y: number) => hitBoxesRef.current.find((b) => x >= b.x && x <= b.x + b.w && y >= b.y && y <= b.y + b.h);
 
@@ -210,6 +258,11 @@ export const CandlestickChart: React.FC<Props> = ({
     const p = getPlot(), v = viewRef.current;
     const zone = x >= p.left + p.w ? 'priceAxis' : y >= p.ch - BOTTOM_AXIS_H ? 'timeAxis' : 'plot';
     hoverRef.current = { x, y, inside: true, zone, barIdx: Math.round(xToIdx(x, p, v)) };
+    const hoverTs = zone === 'plot' && candles.length ? candles[Math.max(0, Math.min(candles.length - 1, hoverRef.current.barIdx))].time : null;
+    if (hoverTs !== lastHoverRef.current) {
+      lastHoverRef.current = hoverTs;
+      hoverCbRef.current.onHoverTime?.(hoverTs);
+    }
     const d = dragRef.current;
 
     if (d.mode === 'none') {
@@ -262,6 +315,7 @@ export const CandlestickChart: React.FC<Props> = ({
         v.priceMin = d.pMin + dPx; v.priceMax = d.pMax + dPx;
       }
     }
+    if (d.mode === 'pan2d' || d.mode === 'timeAxis') emitViewRange();
     draw();
   };
 
@@ -284,6 +338,7 @@ export const CandlestickChart: React.FC<Props> = ({
     dragRef.current = { mode: 'none' };
     setCursor(activeTool !== 'cursor' ? 'crosshair' : 'grab');
     draw();
+    emitViewRange();
   };
 
   const selectedDrawing = drawings.find((d) => d.id === selectedId) || null;
@@ -310,7 +365,31 @@ export const CandlestickChart: React.FC<Props> = ({
     }
     v.autoY = true;
     draw();
+    emitViewRange();
   };
+
+  useImperativeHandle(forwardedRef, () => ({
+    setExternalCrosshair(ts: number | null) {
+      externalTsRef.current = ts;
+      draw();
+    },
+    resetView() {
+      applyRangeZoom(0);
+    },
+    applyTimeRange({ fromTs, toTs }, { zoom, pan }) {
+      const c = candlesRef.current;
+      if (c.length === 0) return;
+      const v = viewRef.current;
+      const from = timeToIdx(c, fromTs);
+      const to = timeToIdx(c, toTs);
+      const span = zoom ? Math.max(8, to - from) : Math.max(8, v.endIdx - v.startIdx);
+      const center = pan ? (from + to) / 2 : (v.startIdx + v.endIdx) / 2;
+      v.startIdx = center - span / 2;
+      v.endIdx = center + span / 2;
+      v.autoY = true;
+      draw();
+    },
+  }), [draw]);
 
   return (
     <div ref={wrapRef} className="relative flex-1 min-w-0 min-h-0 bg-[#0c0f14] select-none overflow-hidden">
@@ -318,8 +397,12 @@ export const CandlestickChart: React.FC<Props> = ({
         ref={canvasRef}
         style={{ cursor, width: '100%', height: '100%', display: 'block', touchAction: 'none' }}
         onPointerDown={onPointerDown} onPointerMove={onPointerMove} onPointerUp={onPointerUp}
-        onPointerLeave={() => { hoverRef.current.inside = false; draw(); }}
-        onDoubleClick={() => { viewRef.current.autoY = true; draw(); }}
+        onPointerLeave={() => {
+          hoverRef.current.inside = false;
+          if (lastHoverRef.current !== null) { lastHoverRef.current = null; hoverCbRef.current.onHoverTime?.(null); }
+          draw();
+        }}
+        onDoubleClick={() => { viewRef.current.autoY = true; draw(); emitViewRange(); }}
       />
 
       {selectedDrawing && (
@@ -395,6 +478,7 @@ export const CandlestickChart: React.FC<Props> = ({
             v.startIdx = v.endIdx - span;
             v.autoY = true;
             draw();
+            emitViewRange();
           }}
           title="Jump to latest candle"
           className="absolute bottom-7 right-[90px] z-20 w-6 h-6 rounded-md bg-[#131823]/90 border border-[#2c3548] text-[#cbd5e1] shadow-lg flex items-center justify-center hover:bg-[#2962ff] hover:text-white transition"
@@ -404,4 +488,6 @@ export const CandlestickChart: React.FC<Props> = ({
       )}
     </div>
   );
-};
+});
+
+CandlestickChart.displayName = 'CandlestickChart';

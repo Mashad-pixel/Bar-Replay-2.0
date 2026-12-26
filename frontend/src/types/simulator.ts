@@ -1,3 +1,4 @@
+import type { AlertEvent } from './phase3';
 export type Timeframe = '1m' | '5m' | '15m' | '30m' | '45m' | '1h' | '2h' | '4h' | '1W';
 export type UpdateInterval = 'SAME_AS_TF' | '1m' | '5m' | '15m' | '30m' | '45m' | '1h' | '2h' | '4h' | '1D';
 export type ChartType = 'CANDLES' | 'HOLLOW' | 'OHLC' | 'LINE' | 'AREA';
@@ -233,6 +234,7 @@ export interface LiveQuotePayload {
 }
 
 export interface ReplayStatePayload {
+  alert_events?: AlertEvent[];
   mode?: string;
   is_live?: boolean;
   live_quote?: LiveQuotePayload | null;
@@ -272,4 +274,80 @@ export interface ChartDrawing {
   label?: string;
   locked?: boolean;
   hidden?: boolean;
+}
+
+export interface RiskPositionContribution {
+  symbol: string;
+  direction: 'LONG' | 'SHORT';
+  exposure_usd: number;
+  share_of_gross_exposure_pct: number;
+  standalone_volatility_usd: number;
+  risk_contribution_usd: number;
+  risk_contribution_pct: number;
+}
+
+export interface RiskPortfolioSummary {
+  gross_exposure_usd: number;
+  net_exposure_usd: number;
+  volatility_usd: number;
+  var_95_usd: number;
+  var_95_pct_equity: number | null;
+  diversification_ratio: number | null;
+  equity_usd: number | null;
+}
+
+export interface RiskAttributionPayload {
+  status: 'ok' | 'no_replay' | 'no_positions' | 'missing_history' | 'insufficient_data';
+  method: string;
+  timeframe: string;
+  lookback_bars?: number;
+  observations: number;
+  portfolio: RiskPortfolioSummary | null;
+  positions: RiskPositionContribution[];
+  correlation: Record<string, Record<string, number | null>>;
+  missing_symbols?: string[];
+  warnings: string[];
+}
+
+export type RiskAlertSeverity = 'critical' | 'warning' | 'info';
+
+export interface RiskAlert {
+  id: string;
+  severity: RiskAlertSeverity;
+  title: string;
+  detail: string;
+  value: number;
+  limit: number;
+  symbols: string[];
+}
+
+export interface RiskAlertsPayload {
+  status: string;
+  alerts: RiskAlert[];
+  counts: Record<RiskAlertSeverity, number>;
+  limits: Record<string, number>;
+  timeframe: string;
+}
+
+export interface MonteCarloPayload {
+  status: 'ok' | 'no_replay' | 'no_positions' | 'missing_history' | 'insufficient_data';
+  timeframe: string;
+  paths: number;
+  horizon_bars?: number;
+  method?: 'bootstrap' | 'normal';
+  drift?: string;
+  seed?: number | null;
+  equity_usd?: number | null;
+  terminal_pnl_percentiles?: Record<string, number>;
+  mean_terminal_pnl_usd?: number;
+  var_95_usd?: number;
+  expected_shortfall_95_usd?: number;
+  probability_of_loss?: number;
+  probability_of_loss_beyond?: Record<string, number>;
+  max_drawdown_usd?: { median: number; p95: number };
+  histogram?: { counts: number[]; edges: number[] };
+  history_observations?: number;
+  symbols?: string[];
+  missing_symbols?: string[];
+  warnings?: string[];
 }

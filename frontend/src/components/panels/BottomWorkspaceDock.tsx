@@ -1,13 +1,19 @@
-import React, { useState } from 'react';
+import React, { useState, type ReactNode } from 'react';
 import { ChevronDown, ChevronUp, Download, Upload, Trash2, ArrowLeftRight } from 'lucide-react';
 import { api } from '../../services/api/client';
 import { AnalyticsPayload, InstrumentSpec, OpenPosition, PendingOrder, TradeRecord } from '../../types/simulator';
+import { RiskAttributionPanel } from '../../features/risk/components/RiskAttributionPanel';
+import { RiskAlertsPanel } from '../../features/risk/components/RiskAlertsPanel';
+import { MonteCarloPanel } from '../../features/risk/components/MonteCarloPanel';
 
-export type DockTab = 'positions' | 'orders' | 'journal' | 'analytics' | 'data' | 'sessions' | 'notes';
+export type DockTab = 'positions' | 'orders' | 'journal' | 'analytics' | 'data' | 'sessions' | 'notes' | 'alerts' | 'volume' | 'indicators';
 
 interface Props {
   open: boolean;
   tab: DockTab;
+  // Phase 3 panels: extra tabs appended to the bar, and the content rendered for each.
+  extraTabs?: { id: DockTab; label: string }[];
+  extraPanels?: Partial<Record<DockTab, ReactNode>>;
   positions: OpenPosition[];
   pendingOrders: PendingOrder[];
   trades: TradeRecord[];
@@ -34,6 +40,8 @@ interface Props {
 
 export const BottomWorkspaceDock: React.FC<Props> = ({
   open,
+  extraTabs = [],
+  extraPanels = {},
   tab,
   positions,
   pendingOrders,
@@ -80,6 +88,7 @@ export const BottomWorkspaceDock: React.FC<Props> = ({
     { id: 'data', label: 'Historical Data' },
     { id: 'sessions', label: `Saved Sessions (${sessions.length})` },
     { id: 'notes', label: `Notes (${notes.length})` },
+    ...extraTabs,
   ];
 
   // Equity curve SVG path builder
@@ -322,6 +331,15 @@ export const BottomWorkspaceDock: React.FC<Props> = ({
                 <div className="text-[11px] font-semibold text-[#94a3b8] mb-1">Realized Balance Curve</div>
                 {renderEquitySvg()}
               </div>
+              <div className="lg:col-span-3 border-t border-[#242b3a] pt-3">
+                <RiskAttributionPanel replayTs={activeReplayTs} />
+              </div>
+              <div className="lg:col-span-1 border-t border-[#242b3a] pt-3">
+                <RiskAlertsPanel replayTs={activeReplayTs} />
+              </div>
+              <div className="lg:col-span-2 border-t border-[#242b3a] pt-3">
+                <MonteCarloPanel />
+              </div>
             </div>
           )}
 
@@ -459,6 +477,9 @@ export const BottomWorkspaceDock: React.FC<Props> = ({
               </div>
             </div>
           )}
+          {tab === 'alerts' && extraPanels.alerts && <div className="p-2">{extraPanels.alerts}</div>}
+          {tab === 'volume' && extraPanels.volume && <div className="p-2">{extraPanels.volume}</div>}
+          {tab === 'indicators' && extraPanels.indicators && <div className="p-2">{extraPanels.indicators}</div>}
         </div>
       )}
     </footer>

@@ -1,14 +1,45 @@
 import {
+  BacktestMeta,
+  BacktestRequest,
+  BacktestResult,
+  BacktestSummary,
+  ReviewPayload,
+} from '../../types/backtest';
+import {
   ChartDrawing,
   ChartType,
   InstrumentSpec,
   MultiChartPanelState,
   OrderPreviewPayload,
   ReplayStatePayload,
+  MonteCarloPayload,
+  RiskAlertsPayload,
+  RiskAttributionPayload,
   SyncMode,
   Timeframe,
   UpdateInterval,
 } from '../../types/simulator';
+import type {
+  AlertEvent,
+  AlertWriteBody,
+  CalendarDay,
+  CalendarFilters,
+  CalendarMonth,
+  CustomPreview,
+  CustomSignalConfig,
+  PriceAlert,
+  SavedCustomIndicator,
+  VolumeAnalysis,
+  VolumeAnalysisRequest,
+} from '../../types/phase3';
+import type {
+  ChartPanesResponse,
+  CompareResponse,
+  LayoutMeta,
+  PaneRequest,
+  SavedLayout,
+  WorkspaceState,
+} from '../../types/workspace';
 
 const API_BASE = import.meta.env.VITE_API_BASE || '';
 const TOKEN_KEY = 'replaydesk_auth_token';
@@ -40,6 +71,13 @@ async function req<T>(path: string, init?: RequestInit): Promise<T> {
     throw new Error(body.detail || `HTTP ${res.status}`);
   }
   return res.json();
+}
+
+function calendarQuery(f: { instrument?: string; strategy?: string }): string {
+  const parts: string[] = [];
+  if (f.instrument) parts.push(`instrument=${encodeURIComponent(f.instrument)}`);
+  if (f.strategy) parts.push(`strategy=${encodeURIComponent(f.strategy)}`);
+  return parts.length ? `&${parts.join('&')}` : '';
 }
 
 export function mergeReplayState(prev: ReplayStatePayload, incoming: ReplayStatePayload): ReplayStatePayload {
@@ -119,6 +157,27 @@ export const api = {
     setAuthToken(null);
   },
   listInstruments: () => req<InstrumentSpec[]>('/api/instruments'),
+  getRiskAttribution: (lookback = 200) => req<RiskAttributionPayload>(`/api/risk/attribution?lookback=${lookback}`),
+  getRiskAlerts: (lookback = 200) => req<RiskAlertsPayload>(`/api/risk/alerts?lookback=${lookback}`),
+  backtestMeta: () => req<BacktestMeta>('/api/backtests/meta'),
+  runBacktest: (body: BacktestRequest) =>
+    req<BacktestResult>('/api/backtests/run', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }),
+  listBacktests: () => req<BacktestSummary[]>('/api/backtests'),
+  getBacktest: (id: string) => req<BacktestResult>(`/api/backtests/${encodeURIComponent(id)}`),
+  deleteBacktest: (id: string) => req<{ status: string }>(`/api/backtests/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+  openTradeReview: (resultId: string, tradeIndex: number) =>
+    req<ReviewPayload>('/api/backtests/review/open', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ result_id: resultId, trade_index: tradeIndex }),
+    }),
+  reviewState: () => req<ReviewPayload>('/api/backtests/review/state'),
+  reviewStep: (direction: 'forward' | 'backward') => req<ReviewPayload>(`/api/backtests/review/step?direction=${direction}`, { method: 'POST' }),
+  closeReview: () => req<{ closed: boolean }>('/api/backtests/review/close', { method: 'POST' }),
+  getMonteCarlo: (opts: { horizon: number; paths: number; method: 'bootstrap' | 'normal'; lookback?: number }) =>
+    req<MonteCarloPayload>(
+      `/api/risk/monte-carlo?horizon=${opts.horizon}&paths=${opts.paths}&method=${opts.method}&lookback=${opts.lookback ?? 200}`
+    ),
   listSupportedIndicators: () => req<{ indicators: string[] }>('/api/indicators/supported'),
   syncReal3Y: (mode: 'fast' | 'full_1m' = 'fast', symbol?: string) => req<any>(`/api/data/sync-real?mode=${mode}${symbol ? `&symbol=${encodeURIComponent(symbol)}` : ''}`, { method: 'POST' }),
 
@@ -159,7 +218,7 @@ export const api = {
   switchTimeframe: (tf: Timeframe) => req<ReplayStatePayload>(`/api/replay/timeframe?timeframe=${encodeURIComponent(tf)}`, { method: 'POST' }),
   setUpdateInterval: (iv: UpdateInterval) => req<ReplayStatePayload>(`/api/replay/update-interval?interval=${encodeURIComponent(iv)}&delta=true`, { method: 'POST' }),
   setSpeed: (s: number) => req<ReplayStatePayload>(`/api/replay/speed?speed=${s}&delta=true`, { method: 'POST' }),
-  setIndicators: (configs: { name: string; params?: Record<string, number>; visible?: boolean }[]) =>
+  setIndicators: (configs: { name: string; params?: Record<string, unknown>; visible?: boolean }[]) =>
     req<ReplayStatePayload>('/api/replay/indicators', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(configs) }),
 
   configureMultiChart: (sync_mode: SyncMode, charts: { id: string; symbol: string; timeframe: Timeframe; chart_type: ChartType }[]) =>
@@ -257,5 +316,54 @@ export const api = {
 
   saveNote: (note: { session_id?: string; instrument: string; strategy_name: string; replay_ts?: number; market_conditions?: string; observations: string; mistakes: string; lessons: string }) =>
     req('/api/notes', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(note) }),
+  // Multi-chart workspace: batch pane data, saved layouts, autosave snapshots and instrument comparison.
+  fetchChartPanes: (body: { panes: PaneRequest[]; limit?: number }) =>
+    req<ChartPanesResponse>('/api/charts/panes', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }),
+  listLayouts: () => req<LayoutMeta[]>('/api/workspaces/layouts'),
+  getDefaultLayout: () => req<SavedLayout | null>('/api/workspaces/layouts/default'),
+  getLayout: (layoutId: string) => req<SavedLayout>(`/api/workspaces/layouts/${encodeURIComponent(layoutId)}`),
+  createLayout: (name: string, workspace: WorkspaceState) =>
+    req<SavedLayout>('/api/workspaces/layouts', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name, workspace }) }),
+  updateLayout: (layoutId: string, body: { name?: string; workspace?: WorkspaceState; is_default?: boolean }) =>
+    req<SavedLayout>(`/api/workspaces/layouts/${encodeURIComponent(layoutId)}`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }),
+  deleteLayout: (layoutId: string) => req<{ status: string }>(`/api/workspaces/layouts/${encodeURIComponent(layoutId)}`, { method: 'DELETE' }),
+  getSnapshot: (kind: 'last' | 'previous') => req<{ kind: string; workspace: WorkspaceState | null }>(`/api/workspaces/snapshots/${kind}`),
+  saveSnapshot: (kind: 'last' | 'previous', workspace: WorkspaceState) =>
+    req<{ status: string }>(`/api/workspaces/snapshots/${kind}`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ workspace }) }),
+  compareInstruments: (body: { symbols: string[]; timeframe: string; window: string; start_ts?: number; end_ts?: number }) =>
+    req<CompareResponse>('/api/compare', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }),
   listNotes: (session_id?: string) => req<any[]>(`/api/notes${session_id ? `?session_id=${encodeURIComponent(session_id)}` : ''}`),
+
+  // Price alerts. Evaluation runs inside the replay step and live poll responses (`alert_events`).
+  listAlerts: () => req<{ alerts: PriceAlert[]; unread: number }>('/api/alerts'),
+  createAlert: (body: AlertWriteBody) => req<PriceAlert>('/api/alerts', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }),
+  updateAlert: (id: string, body: Partial<AlertWriteBody>) =>
+    req<PriceAlert>(`/api/alerts/${encodeURIComponent(id)}`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }),
+  pauseAlert: (id: string) => req<PriceAlert>(`/api/alerts/${encodeURIComponent(id)}/pause`, { method: 'POST' }),
+  resumeAlert: (id: string) => req<PriceAlert>(`/api/alerts/${encodeURIComponent(id)}/resume`, { method: 'POST' }),
+  deleteAlert: (id: string) => req(`/api/alerts/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+  listAlertEvents: (limit = 100) => req<{ events: AlertEvent[]; unread: number }>(`/api/alerts/events/list?limit=${limit}`),
+  markAlertEventsRead: (event_ids?: string[]) =>
+    req<{ marked: number }>('/api/alerts/events/read', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ event_ids: event_ids ?? null }) }),
+
+  // Volume analysis over closed bars up to the replay cursor.
+  volumeAnalysis: (body: VolumeAnalysisRequest) =>
+    req<VolumeAnalysis>('/api/analysis/volume', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }),
+
+  // Trading calendar: realized P&L from closed trades of the current paper account.
+  calendarFilters: () => req<CalendarFilters>('/api/calendar/filters'),
+  calendarMonth: (year: number, month: number, f: { instrument?: string; strategy?: string } = {}) =>
+    req<CalendarMonth>(`/api/calendar/month?year=${year}&month=${month}${calendarQuery(f)}`),
+  calendarDay: (date: string, f: { instrument?: string; strategy?: string } = {}) =>
+    req<CalendarDay>(`/api/calendar/day?date=${encodeURIComponent(date)}${calendarQuery(f)}`),
+
+  // Custom indicator builder. Configurations are validated by the server.
+  listCustomIndicators: () => req<{ indicators: SavedCustomIndicator[] }>('/api/custom-indicators'),
+  saveCustomIndicator: (config: CustomSignalConfig) =>
+    req<SavedCustomIndicator>('/api/custom-indicators', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ config }) }),
+  updateCustomIndicator: (id: string, config: CustomSignalConfig) =>
+    req<SavedCustomIndicator>(`/api/custom-indicators/${encodeURIComponent(id)}`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ config }) }),
+  deleteCustomIndicator: (id: string) => req(`/api/custom-indicators/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+  previewCustomIndicator: (config: CustomSignalConfig) =>
+    req<CustomPreview>('/api/custom-indicators/preview', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ config }) }),
 };

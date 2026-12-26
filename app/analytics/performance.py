@@ -1,7 +1,9 @@
 from collections import defaultdict
 from datetime import datetime, timezone
-from typing import Dict, List
-from ..trading.trade_journal import TradeRecord
+from typing import TYPE_CHECKING, Dict, List
+
+if TYPE_CHECKING:  # type-only import; avoids a circular import with app.trading
+    from ..trading.trade_journal import TradeRecord
 
 
 def compute_performance_analytics(
@@ -9,7 +11,7 @@ def compute_performance_analytics(
     current_balance: float,
     unrealized_pnl: float,
     used_margin: float,
-    trades: List[TradeRecord],
+    trades: List["TradeRecord"],
 ) -> dict:
     """Computes all Section 19 profitability, quality, risk, and breakdown metrics."""
     wins = [t for t in trades if t.net_pnl > 0]

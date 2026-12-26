@@ -1,10 +1,14 @@
 import json
 from decimal import Decimal
 from typing import Optional
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import Response, StreamingResponse
 from ...schemas.requests import AccountCreateReq, OrderCreateReq, PendingOrderModifyReq, PositionCloseReq, PositionModifyReq
 from ...trading.trade_journal import filter_and_sort_trades, trades_to_csv
+from ...analytics.monte_carlo import DEFAULT_HORIZON, DEFAULT_PATHS, DEFAULT_SEED, MAX_HORIZON, MAX_PATHS, MC_METHODS
+from ...analytics.risk_alerts import RiskLimits
+from ...analytics.risk_attribution import DEFAULT_LOOKBACK, MAX_LOOKBACK, MIN_LOOKBACK
+from ...analytics.risk_service import alerts_for_engine, attribution_for_engine, monte_carlo_for_engine
 from ...trading.trading_engine import PaperTradingEngine
 from ..dependencies import get_engine, resolve_uid
 
@@ -170,3 +174,50 @@ def get_trades(instrument: Optional[str] = None, direction: Optional[str] = None
 def export_trades(uid: str = Depends(resolve_uid)):
     csv_text = trades_to_csv(get_engine(uid).trading.trades)
     return StreamingResponse(iter([csv_text]), media_type="text/csv", headers={"Content-Disposition": "attachment; filename=replaydesk_trade_journal.csv"})
+
+
+@router.get("/risk/attribution")
+def get_risk_attribution(
+    lookback: int = Query(DEFAULT_LOOKBACK, ge=MIN_LOOKBACK, le=MAX_LOOKBACK),
+    uid: str = Depends(resolve_uid),
+):
+    """Per-symbol share of the open book's one-bar risk. Computed on demand from the replay clock."""
+    return _fast_json(attribution_for_engine(get_engine(uid), lookback))
+
+
+@router.get("/risk/alerts")
+def get_risk_alerts(
+    lookback: int = Query(DEFAULT_LOOKBACK, ge=MIN_LOOKBACK, le=MAX_LOOKBACK),
+    max_symbol_exposure_share_pct: Optional[float] = Query(None, gt=0, le=100),
+    max_symbol_risk_share_pct: Optional[float] = Query(None, gt=0, le=100),
+    max_var_pct_equity: Optional[float] = Query(None, gt=0, le=100),
+    max_gross_leverage: Optional[float] = Query(None, gt=0, le=1000),
+    max_realized_drawdown_pct: Optional[float] = Query(None, gt=0, le=100),
+    max_pair_correlation: Optional[float] = Query(None, gt=0, le=1),
+    uid: str = Depends(resolve_uid),
+):
+    """Evidence-based alerts for concentration, VaR, leverage, stacked correlation and drawdown."""
+    limits = RiskLimits().overridden(
+        max_symbol_exposure_share_pct=max_symbol_exposure_share_pct,
+        max_symbol_risk_share_pct=max_symbol_risk_share_pct,
+        max_var_pct_equity=max_var_pct_equity,
+        max_gross_leverage=max_gross_leverage,
+        max_realized_drawdown_pct=max_realized_drawdown_pct,
+        max_pair_correlation=max_pair_correlation,
+    )
+    return _fast_json(alerts_for_engine(get_engine(uid), lookback, limits))
+
+
+@router.get("/risk/monte-carlo")
+def get_monte_carlo(
+    lookback: int = Query(DEFAULT_LOOKBACK, ge=MIN_LOOKBACK, le=MAX_LOOKBACK),
+    horizon: int = Query(DEFAULT_HORIZON, ge=1, le=MAX_HORIZON),
+    paths: int = Query(DEFAULT_PATHS, ge=1, le=MAX_PATHS),
+    method: str = Query("bootstrap"),
+    seed: int = Query(DEFAULT_SEED),
+    uid: str = Depends(resolve_uid),
+):
+    """Simulated future P&L of the open book over `horizon` chart bars. Deterministic for a given seed."""
+    if method not in MC_METHODS:
+        raise HTTPException(status_code=422, detail=f"method must be one of {list(MC_METHODS)}")
+    return _fast_json(monte_carlo_for_engine(get_engine(uid), lookback, horizon, paths, method, seed))
