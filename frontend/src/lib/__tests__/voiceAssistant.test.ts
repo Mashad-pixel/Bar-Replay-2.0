@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   evaluateWebsiteVoiceQuery,
   parseWakeWord,
+  splitIntoSteps,
   type WebsiteVoiceContext,
 } from '../voiceAssistant';
 
@@ -135,6 +136,74 @@ describe('parseWakeWord ("Orb")', () => {
     expect(parseWakeWord('Absorb the selling pressure').matched).toBe(false);
     expect(parseWakeWord('Looking at this 15m candle on gold').matched).toBe(false);
     expect(parseWakeWord('Open my journal').matched).toBe(false);
+  });
+});
+
+describe('Multi-step requests and loss analysis', () => {
+  const losingCtx = () =>
+    makeContext({
+      trades: [
+        {
+          trade_id: 'L1', instrument: 'XAU/USD', direction: 'LONG', order_type: 'MARKET',
+          entry_price: 2600, exit_price: 2580, entry_timestamp: 1, exit_timestamp: 2,
+          position_size: 10, lot_size: 0.1, leverage: 100, margin_used: 260, gross_pnl: -200,
+          opening_fees: 0.5, closing_fees: 0.5, net_pnl: -201, return_percentage: -77,
+          trade_duration: 100, closing_reason: 'STOP_LOSS', replay_date: '2026-11-09', chart_timeframe: '15m',
+        } as never,
+        {
+          trade_id: 'W1', instrument: 'EUR/USD', direction: 'SHORT', order_type: 'MARKET',
+          entry_price: 1.085, exit_price: 1.082, entry_timestamp: 3, exit_timestamp: 4,
+          position_size: 10000, lot_size: 0.1, leverage: 50, margin_used: 217, gross_pnl: 30,
+          opening_fees: 0.5, closing_fees: 0.5, net_pnl: 29, return_percentage: 13,
+          trade_duration: 100, closing_reason: 'TAKE_PROFIT', replay_date: '2026-11-10', chart_timeframe: '15m',
+        } as never,
+      ],
+    });
+
+  it('splits chained requests into ordered steps', () => {
+    expect(splitIntoSteps('Open my journal, go to this street, check where did I lose something')).toEqual([
+      'Open my journal',
+      'go to this street',
+      'check where did I lose something',
+    ]);
+    expect(splitIntoSteps('open my journal and then check my stats')).toEqual(['open my journal', 'check my stats']);
+    expect(splitIntoSteps('open backtest and show the calendar')).toEqual(['open backtest', 'show the calendar']);
+    expect(splitIntoSteps('tell me my win rate and profit factor')).toHaveLength(1);
+  });
+
+  it('answers "where did I lose" from the real trade history', async () => {
+    const res = await evaluateWebsiteVoiceQuery('Where did I lose?', losingCtx());
+    expect(res.action).toBe('answer');
+    expect(res.reply).toContain('1 losing trade');
+    expect(res.reply).toContain('XAU/USD');
+    expect(res.reply).toContain('stop-loss');
+  });
+
+  it('runs a chained request: opens the journal, skips out-of-scope steps, then reports losses', async () => {
+    const res = await evaluateWebsiteVoiceQuery(
+      'Orb, open my journal, go to this street, check where did I lose something',
+      losingCtx()
+    );
+    expect(res.stepCount).toBe(3);
+    expect(res.commands).toEqual([{ type: 'navigate_view', view: 'journal' }]);
+    expect(res.reply).toContain('went through 3 steps');
+    expect(res.reply).toContain('Trade Journal');
+    expect(res.reply).toContain('I skipped "go to this street"');
+    expect(res.reply).toContain('losing trade');
+  });
+
+  it('thinks longer for tasks with more than five steps', async () => {
+    const big = await evaluateWebsiteVoiceQuery(
+      'open my journal, check my stats, open backtest, show the calendar, open the watchlist, open explore, open profile',
+      makeContext()
+    );
+    expect(big.stepCount).toBe(7);
+    expect(big.commands?.length).toBe(7);
+    expect(big.thinkMs).toBeGreaterThan(5000);
+
+    const small = await evaluateWebsiteVoiceQuery('open my journal, check my stats', makeContext());
+    expect(small.stepCount).toBe(2);
+    expect(small.thinkMs).toBeLessThan(big.thinkMs as number);
   });
 });
 

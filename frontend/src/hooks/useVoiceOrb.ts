@@ -90,6 +90,9 @@ export function useVoiceOrb(options: {
   const [transcript, setTranscript] = useState("");
   const [reply, setReply] = useState("");
   const [listening, setListening] = useState(false);
+  const [taskProgress, setTaskProgress] = useState<{ current: number; total: number } | null>(null);
+  const voiceOutputAvailable =
+    typeof window !== "undefined" && "speechSynthesis" in window && typeof SpeechSynthesisUtterance !== "undefined";
   const [wakeStandbyActive, setWakeStandbyActive] = useState(false);
   const [wakeEnabled, setWakeEnabled] = useState<boolean>(options.wakePhraseEnabled ?? false);
   const [muted, setMuted] = useState(false);
@@ -112,6 +115,8 @@ export function useVoiceOrb(options: {
   const streamRef = useRef<MediaStream | null>(null);
   const recognitionRef = useRef<SpeechRecognitionInstance | null>(null);
   const utteranceRef = useRef<SpeechSynthesisUtterance | null>(null);
+  const utterancesRef = useRef<SpeechSynthesisUtterance[]>([]);
+  const speakIdRef = useRef<number>(0);
   const rafRef = useRef<number>(0);
   const pulseRafRef = useRef<number>(0);
   const speakWatchdogRef = useRef<number>(0);
@@ -199,6 +204,8 @@ export function useVoiceOrb(options: {
       }
       cancelAnimationFrame(pulseRafRef.current);
       utteranceRef.current = null;
+      speakIdRef.current += 1;
+      utterancesRef.current = [];
       if (typeof window !== "undefined" && "speechSynthesis" in window) {
         try {
           window.speechSynthesis.cancel();
@@ -303,19 +310,24 @@ export function useVoiceOrb(options: {
         // ignore
       }
 
-      const utt = new SpeechSynthesisUtterance(text);
-      // Pin utterance reference so Chromium V8 GC never drops `onend` mid-sentence
-      utteranceRef.current = utt;
-      const matched = voiceMapRef.current[id];
-      if (matched) utt.voice = matched;
-      utt.rate = preset.rate;
-      utt.pitch = preset.pitch;
-      utt.volume = preset.volume;
+      // Chromium silently stops utterances longer than ~15s, so long answers are queued sentence by sentence.
+      const sentences = (text.match(/[^.!?]+[.!?]+|[^.!?]+$/g) ?? [text])
+        .map((s) => s.trim())
+        .filter((s) => s.length > 0);
+      const chunks: string[] = [];
+      for (const s of sentences) {
+        const last = chunks[chunks.length - 1];
+        if (last !== undefined && last.length + s.length < 90) chunks[chunks.length - 1] = `${last} ${s}`;
+        else chunks.push(s);
+      }
+      if (chunks.length === 0) chunks.push(text);
 
       let settled = false;
+      const myId = ++speakIdRef.current;
       const settle = () => {
-        if (settled) return;
+        if (settled || speakIdRef.current !== myId) return;
         settled = true;
+        utterancesRef.current = [];
         finishSpeaking(afterAction);
       };
 
@@ -323,18 +335,34 @@ export function useVoiceOrb(options: {
         setOutputVol(0.55 + 0.35 * Math.abs(Math.sin(t * 0.008)));
         pulseRafRef.current = requestAnimationFrame(pulse);
       };
-      utt.onstart = () => {
-        pulseRafRef.current = requestAnimationFrame(pulse);
-      };
-      utt.onend = settle;
-      utt.onerror = settle;
+
+      const matched = voiceMapRef.current[id];
+      const utts = chunks.map((chunk, idx) => {
+        const u = new SpeechSynthesisUtterance(chunk);
+        if (matched) u.voice = matched;
+        u.rate = preset.rate;
+        u.pitch = preset.pitch;
+        u.volume = preset.volume;
+        if (idx === 0) {
+          u.onstart = () => {
+            cancelAnimationFrame(pulseRafRef.current);
+            pulseRafRef.current = requestAnimationFrame(pulse);
+          };
+        }
+        if (idx === chunks.length - 1) u.onend = settle;
+        u.onerror = settle;
+        return u;
+      });
+      // Pin references so Chromium never garbage-collects them before `onend` fires
+      utterancesRef.current = utts;
+      utteranceRef.current = utts[utts.length - 1];
 
       // Safety watchdog in case an OS speech driver fails to fire `onend`
-      const maxSpeechMs = Math.max(4500, Math.min(25000, text.length * 95));
+      const maxSpeechMs = Math.max(4500, Math.min(150000, text.length * 110));
       speakWatchdogRef.current = window.setTimeout(settle, maxSpeechMs);
 
       try {
-        window.speechSynthesis.speak(utt);
+        for (const u of utts) window.speechSynthesis.speak(u);
       } catch {
         settle();
       }
@@ -355,29 +383,41 @@ export function useVoiceOrb(options: {
       modeRef.current = "thinking";
       setOrbState("thinking");
 
+      const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
       const minThinkMs = optionsRef.current.thinkingDelayMs ?? 480;
-      const delayPromise =
-        minThinkMs > 0
-          ? new Promise<void>((resolve) => {
-              setTimeout(resolve, minThinkMs);
-            })
-          : Promise.resolve();
+      const startedAt = Date.now();
+      setTaskProgress(null);
 
       try {
-        const [res] = await Promise.all([optionsRef.current.onTranscript(cleaned), delayPromise]);
+        const res = await optionsRef.current.onTranscript(cleaned);
         if (!mountedRef.current) return;
 
-        const isDismiss = res.command?.type === "dismiss_orb";
+        // Bigger tasks (several steps) get a longer, visible thinking phase before anything runs
+        const total = res.stepCount ?? 1;
+        if (total > 1) setTaskProgress({ current: 0, total });
+        const wait = Math.max(minThinkMs, res.thinkMs ?? 0) - (Date.now() - startedAt);
+        if (wait > 0) await sleep(wait);
+        if (!mountedRef.current) return;
+
+        const cmds = res.commands && res.commands.length > 0 ? res.commands : res.command ? [res.command] : [];
+        const isDismiss = cmds.length === 1 && cmds[0].type === "dismiss_orb";
         if (!isDismiss) {
-          if (res.action === "navigate" && res.path) {
+          if (cmds.length === 0 && res.path) {
             optionsRef.current.onNavigate?.(res.path, res);
-          } else if (res.command) {
-            optionsRef.current.onNavigate?.(res.path ?? "", res);
+          }
+          for (let i = 0; i < cmds.length; i++) {
+            if (!mountedRef.current) return;
+            if (cmds[i].type === "dismiss_orb") continue;
+            if (total > 1) setTaskProgress({ current: Math.min(total, i + 1), total });
+            optionsRef.current.onNavigate?.(res.path ?? "", { ...res, command: cmds[i], commands: undefined });
+            if (cmds.length > 1 && i < cmds.length - 1) await sleep(750);
           }
         }
+        setTaskProgress(null);
         speak(res.reply, undefined, isDismiss ? "dismiss" : "standby");
       } catch (err) {
         if (!mountedRef.current) return;
+        setTaskProgress(null);
         const msg = err instanceof Error ? err.message : "Something went wrong while checking ReplayDesk.";
         speak(msg, undefined, "standby");
       }
@@ -574,7 +614,7 @@ export function useVoiceOrb(options: {
         void submitQuery(remainder);
       } else {
         setTranscript(WAKE_WORD_DISPLAY);
-        speak("I'm here. How can I help you on ReplayDesk?", undefined, "listen_command");
+        speak("Yes, I'm here. What do you need?", undefined, "listen_command");
       }
     };
 
@@ -854,6 +894,8 @@ export function useVoiceOrb(options: {
     orbState,
     orbVisible,
     setOrbVisible,
+    taskProgress,
+    voiceOutputAvailable,
     summonOrb,
     dismissOrb,
     voiceId,

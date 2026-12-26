@@ -52,6 +52,12 @@ export interface VoiceActionResult {
   path?: string;
   reply: string;
   command?: VoiceWebsiteCommand;
+  /** Several actions to run one after another (multi-step requests). */
+  commands?: VoiceWebsiteCommand[];
+  /** Number of steps the request was split into (1 for simple requests). */
+  stepCount?: number;
+  /** How long the orb should visibly think before acting, in ms. */
+  thinkMs?: number;
 }
 
 export interface WakeWordParseResult {
@@ -330,7 +336,7 @@ function matchInstrument(q: string): { symbol: string; label: string } | null {
   return null;
 }
 
-export async function evaluateWebsiteVoiceQuery(
+async function evaluateSingleStep(
   rawText: string,
   ctx: WebsiteVoiceContext
 ): Promise<VoiceActionResult> {
@@ -353,7 +359,7 @@ export async function evaluateWebsiteVoiceQuery(
           "I'm here and ready to help with your work on ReplayDesk. Ask me if any trades have been taken, say 'check my stats' or 'open my journal', or control any chart feature.",
       };
     }
-    return evaluateWebsiteVoiceQuery(wakeParsed.remainder, ctx);
+    return evaluateSingleStep(wakeParsed.remainder, ctx);
   }
 
   const q = trimmed.toLowerCase();
@@ -392,6 +398,16 @@ export async function evaluateWebsiteVoiceQuery(
           ? `Opening your Trade Journal. You have ${tradeCount} completed ${tradeCount === 1 ? 'trade' : 'trades'} and ${noteCount} saved ${noteCount === 1 ? 'note' : 'notes'}.`
           : `Opening your Trade Journal. You have no completed trades yet and ${noteCount} saved ${noteCount === 1 ? 'note' : 'notes'}.`,
     };
+  }
+
+  // 2b. Loss analysis ("where did I lose?", "what went wrong", "worst trade")
+  if (
+    /\b(where|what|why|how)\b[^.?!]*\b(lose|lost|losing|losses)\b/i.test(q) ||
+    /\b(worst|biggest|largest)\s+(trade|loss|losses|loser)\b/i.test(q) ||
+    /\bwhat\s+went\s+wrong\b/i.test(q) ||
+    /\blosing\s+trades?\b/i.test(q)
+  ) {
+    return { action: 'answer', reply: buildLossAnalysisReply(ctx) };
   }
 
   // 3. Stats / Analytics / Performance (both "check/open my stats" -> opens & tells stats, and "tell me my stats" / "win rate" -> tells stats)
@@ -1036,5 +1052,143 @@ export async function evaluateWebsiteVoiceQuery(
   return {
     action: 'answer',
     reply: WEBSITE_ONLY_REFUSAL,
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Loss analysis ("where did I lose?")
+// ---------------------------------------------------------------------------
+
+export function buildLossAnalysisReply(ctx: WebsiteVoiceContext): string {
+  const losers = ctx.trades.filter((t) => Number(t.net_pnl ?? 0) < 0);
+  const floating = ctx.positions.filter((p) => Number(p.unrealized_pnl ?? 0) < 0);
+
+  if (losers.length === 0 && floating.length === 0) {
+    return ctx.trades.length === 0 && ctx.positions.length === 0
+      ? "You haven't lost anything, because you haven't taken any trades yet."
+      : "Good news. You haven't lost money on any trade so far, and no open position is in the red.";
+  }
+
+  const parts: string[] = [];
+  if (losers.length > 0) {
+    const total = losers.reduce((s, t) => s + Number(t.net_pnl ?? 0), 0);
+    const worst = losers.reduce((a, b) => (Number(b.net_pnl) < Number(a.net_pnl) ? b : a), losers[0]);
+    const prec = precisionForSymbol(worst.instrument, ctx);
+
+    const byInstrument = new Map<string, number>();
+    for (const t of losers) {
+      byInstrument.set(t.instrument, (byInstrument.get(t.instrument) ?? 0) + Number(t.net_pnl ?? 0));
+    }
+    const [worstSym, worstSymLoss] = [...byInstrument.entries()].sort((a, b) => a[1] - b[1])[0];
+
+    const stopOuts = losers.filter((t) => /STOP|LIQUID/i.test(t.closing_reason ?? '')).length;
+
+    parts.push(
+      `You have ${losers.length} losing ${losers.length === 1 ? 'trade' : 'trades'} totalling ${fmtSignedUsd(total)}.`
+    );
+    parts.push(
+      `Your worst trade was a ${worst.direction} on ${worst.instrument} from ${fmtPrice(worst.entry_price, prec)} to ${fmtPrice(worst.exit_price, prec)}, losing ${fmtUsd(Math.abs(Number(worst.net_pnl)))}.`
+    );
+    parts.push(`Most of your losses came from ${worstSym}, at ${fmtSignedUsd(worstSymLoss)}.`);
+    if (stopOuts > 0) {
+      parts.push(`${stopOuts} of them ended on a stop-loss or liquidation.`);
+    }
+  } else {
+    parts.push('You have no closed losing trades.');
+  }
+
+  if (floating.length > 0) {
+    const f = floating.reduce((s, p) => s + Number(p.unrealized_pnl ?? 0), 0);
+    parts.push(
+      `Right now ${floating.length} open ${floating.length === 1 ? 'position is' : 'positions are'} in the red by ${fmtSignedUsd(f)}.`
+    );
+  }
+  return parts.join(' ');
+}
+
+// ---------------------------------------------------------------------------
+// Multi-step task planner: "open my journal, go to this street, check where did I lose"
+// ---------------------------------------------------------------------------
+
+const ACTION_VERBS =
+  'open|go|show|view|check|switch|change|add|apply|tell|find|close|hide|what|whats|is|are|how|where|why|take|display|look|play|pause|step|start|exit|clear|set|place|buy|sell|compare|list|read|give|run|do|have|did';
+
+const FILLER_STEP_REGEX = /^(?:please|thanks?|thank you|ok|okay|now|for me|alright|yes|sure|bro)?[\s.!?]*$/i;
+
+/** Splits a spoken request into ordered steps ("then", "after that", commas, "and <verb>"). */
+export function splitIntoSteps(text: string): string[] {
+  const cleaned = text.trim();
+  if (!cleaned) return [];
+
+  const marked = cleaned
+    .replace(/\b(?:and\s+then|after\s+that|afterwards|after\s+which|then)\b/gi, '|')
+    .replace(/[;,]+/g, '|')
+    .replace(new RegExp(`\\s+and\\s+(?=(?:${ACTION_VERBS})\\b)`, 'gi'), '|');
+
+  return marked
+    .split('|')
+    .map((s) => s.replace(/^(?:and|also|please)\s+/i, '').replace(/[\s.!?]+$/g, '').trim())
+    .filter((s) => s.length > 0 && !FILLER_STEP_REGEX.test(s));
+}
+
+function lowerFirst(s: string): string {
+  return /^[A-Z][a-z]/.test(s) ? s.charAt(0).toLowerCase() + s.slice(1) : s;
+}
+
+function thinkTimeFor(steps: number): number {
+  if (steps > 5) return 2600 + steps * 450; // big task: visibly think first
+  if (steps > 1) return 1100 + steps * 300;
+  return 480;
+}
+
+/**
+ * Main entry point. Handles the wake word, then runs one request or a whole chain of steps,
+ * returning the combined spoken summary plus the ordered website commands to execute.
+ */
+export async function evaluateWebsiteVoiceQuery(
+  rawText: string,
+  ctx: WebsiteVoiceContext
+): Promise<VoiceActionResult> {
+  const trimmed = rawText.trim();
+  const wake = parseWakeWord(trimmed);
+  const body = wake.matched ? wake.remainder : trimmed;
+  if (!body) return evaluateSingleStep(trimmed, ctx);
+
+  const steps = splitIntoSteps(body);
+  if (steps.length <= 1) {
+    return evaluateSingleStep(steps[0] ?? body, ctx);
+  }
+
+  const done: { step: string; result: VoiceActionResult }[] = [];
+  const skipped: string[] = [];
+  for (const step of steps) {
+    const result = await evaluateSingleStep(step, ctx);
+    if (result.reply === WEBSITE_ONLY_REFUSAL) skipped.push(step);
+    else done.push({ step, result });
+  }
+
+  const commands: VoiceWebsiteCommand[] = [];
+  for (const d of done) {
+    if (d.result.command && d.result.command.type !== 'dismiss_orb') commands.push(d.result.command);
+  }
+
+  const spoken: string[] = [`Okay, I went through ${steps.length} steps.`];
+  done.forEach((d, i) => {
+    const lead = i === 0 ? 'First, ' : i === done.length - 1 ? 'Finally, ' : 'Then, ';
+    spoken.push(`${lead}${lowerFirst(d.result.reply)}`);
+  });
+  for (const s of skipped) {
+    spoken.push(`I skipped "${s}" because I can only help with things inside ReplayDesk.`);
+  }
+
+  const lastPath = [...done].reverse().find((d) => d.result.path)?.result.path;
+  return {
+    action: commands.length > 0 ? 'navigate' : 'answer',
+    path: lastPath,
+    commands,
+    command: commands[commands.length - 1],
+    reply: spoken.join(' '),
+    stepCount: steps.length,
+    thinkMs: thinkTimeFor(steps.length),
   };
 }
