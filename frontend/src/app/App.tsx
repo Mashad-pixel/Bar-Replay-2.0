@@ -786,17 +786,26 @@ export default function App() {
           });
         }
         break;
-      case 'add_indicator':
+      case 'add_indicator': {
         setActiveView('chart');
-        void pushIndicators([
-          ...activeIndicators,
-          {
-            id: `IND-${Date.now()}-${cmd.name}`,
-            name: cmd.name,
-            params: { ...(DEFAULT_PARAMS[cmd.name] || {}) },
-            visible: true,
-          },
-        ]).catch((e) => setErrorMsg(e instanceof Error ? e.message : 'Could not add indicator'));
+        const existing = activeIndicators.find((i) => i.name === cmd.name);
+        const nextList = existing
+          ? activeIndicators.map((i) => (i.id === existing.id ? { ...i, visible: true } : i))
+          : [
+              ...activeIndicators,
+              {
+                id: `IND-${Date.now()}-${cmd.name}`,
+                name: cmd.name,
+                params: { ...(DEFAULT_PARAMS[cmd.name] || {}) },
+                visible: true,
+              },
+            ];
+        void pushIndicators(nextList).catch((e) =>
+          setErrorMsg(e instanceof Error ? e.message : 'Could not add indicator')
+        );
+        break;
+      }
+      case 'dismiss_orb':
         break;
       case 'apply_core4': {
         setActiveView('chart');

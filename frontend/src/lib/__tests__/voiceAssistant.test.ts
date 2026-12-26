@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   evaluateWebsiteVoiceQuery,
+  parseWakeWord,
   type WebsiteVoiceContext,
 } from '../voiceAssistant';
 
@@ -93,7 +94,7 @@ function makeContext(overrides?: Partial<WebsiteVoiceContext>): WebsiteVoiceCont
       },
     ],
     activeIndicators: [],
-    supportedIndicators: ['SMA', 'EMA', 'RSI', 'MACD', 'BOLLINGER', 'VWAP'],
+    supportedIndicators: ['SMA', 'EMA', 'RSI', 'MACD', 'BOLLINGER', 'VWAP', 'VOLUME'],
     sessionsCount: 2,
     notesCount: 3,
     unreadAlertsCount: 1,
@@ -101,7 +102,62 @@ function makeContext(overrides?: Partial<WebsiteVoiceContext>): WebsiteVoiceCont
   };
 }
 
+describe('parseWakeWord ("Hey, help me")', () => {
+  it('matches "Hey, help me" across punctuation and ASR phonetic variants', () => {
+    expect(parseWakeWord('Hey, help me')).toEqual({ matched: true, remainder: '' });
+    expect(parseWakeWord('hey help me!')).toEqual({ matched: true, remainder: '' });
+    expect(parseWakeWord('Hay, help me')).toEqual({ matched: true, remainder: '' });
+    expect(parseWakeWord('Hey help me please')).toEqual({ matched: true, remainder: '' });
+    expect(parseWakeWord('Hey, help me with my work')).toEqual({ matched: true, remainder: '' });
+    expect(parseWakeWord('um... Hey, help me')).toEqual({ matched: true, remainder: '' });
+  });
+
+  it('extracts trailing commands spoken in the same sentence after "Hey, help me"', () => {
+    expect(parseWakeWord('Hey, help me open my journal')).toEqual({
+      matched: true,
+      remainder: 'open my journal',
+    });
+    expect(parseWakeWord('Hey, help me, is there any trades which have been taken?')).toEqual({
+      matched: true,
+      remainder: 'is there any trades which have been taken?',
+    });
+    expect(parseWakeWord('Hey help me to check my stats')).toEqual({
+      matched: true,
+      remainder: 'check my stats',
+    });
+  });
+
+  it('does not trigger on unrelated background speech', () => {
+    expect(parseWakeWord('Looking at this 15m candle on gold').matched).toBe(false);
+    expect(parseWakeWord('Open my journal').matched).toBe(false);
+    expect(parseWakeWord('Price crossed resistance').matched).toBe(false);
+  });
+});
+
 describe('ReplayDesk Siri Website Voice Assistant', () => {
+  it('handles "Hey, help me" wake command both standalone and combined with commands', async () => {
+    const greet = await evaluateWebsiteVoiceQuery('Hey, help me', makeContext());
+    expect(greet.action).toBe('answer');
+    expect(greet.reply).toContain('ready to help with your work on ReplayDesk');
+
+    const oneBreath = await evaluateWebsiteVoiceQuery(
+      'Hey, help me open my journal',
+      makeContext()
+    );
+    expect(oneBreath.action).toBe('navigate');
+    expect(oneBreath.path).toBe('/journal');
+    expect(oneBreath.command).toEqual({ type: 'navigate_view', view: 'journal' });
+  });
+
+  it('dismisses the orb back to standby when user says thank you or hide orb', async () => {
+    const thanks = await evaluateWebsiteVoiceQuery('Thank you', makeContext());
+    expect(thanks.command).toEqual({ type: 'dismiss_orb' });
+    expect(thanks.reply).toContain('Hey, help me');
+
+    const hide = await evaluateWebsiteVoiceQuery('Hide orb', makeContext());
+    expect(hide.command).toEqual({ type: 'dismiss_orb' });
+  });
+
   it('opens the Trade Journal when user asks to open their journal', async () => {
     const res = await evaluateWebsiteVoiceQuery('Open my journal', makeContext());
     expect(res.action).toBe('navigate');
@@ -173,19 +229,42 @@ describe('ReplayDesk Siri Website Voice Assistant', () => {
     expect(res.reply).toContain('+$54.00');
   });
 
-  it('distinguishes past closed trades when no position is currently open', async () => {
+  it('picks the most recent closed trade by exit_timestamp regardless of array sort order', async () => {
     const ctx = makeContext({
       positions: [],
       trades: [
         {
-          trade_id: 'TR-1',
+          trade_id: 'TR-OLDER',
+          instrument: 'XAU/USD',
+          direction: 'LONG',
+          order_type: 'MARKET',
+          entry_price: 2600,
+          exit_price: 2590,
+          entry_timestamp: 1700000000,
+          exit_timestamp: 1700001000,
+          position_size: 10,
+          lot_size: 0.1,
+          leverage: 100,
+          margin_used: 260,
+          gross_pnl: -100,
+          opening_fees: 0.5,
+          closing_fees: 0.5,
+          net_pnl: -101,
+          return_percentage: -38.8,
+          trade_duration: 1000,
+          closing_reason: 'STOP_LOSS',
+          replay_date: '2026-11-09',
+          chart_timeframe: '15m',
+        },
+        {
+          trade_id: 'TR-NEWER',
           instrument: 'EUR/USD',
           direction: 'SHORT',
           order_type: 'MARKET',
           entry_price: 1.085,
           exit_price: 1.082,
-          entry_timestamp: 1700000000,
-          exit_timestamp: 1700003600,
+          entry_timestamp: 1700002000,
+          exit_timestamp: 1700005600,
           position_size: 10000,
           lot_size: 0.1,
           leverage: 50,
@@ -204,13 +283,13 @@ describe('ReplayDesk Siri Website Voice Assistant', () => {
     });
 
     const res = await evaluateWebsiteVoiceQuery('Have I taken any trades?', ctx);
-    expect(res.reply).toContain('Yes, you have taken 1 completed trade');
+    expect(res.reply).toContain('Yes, you have taken 2 completed trades');
     expect(res.reply).toContain('no open position right now');
     expect(res.reply).toContain('SHORT on EUR/USD');
     expect(res.reply).toContain('+$29.00');
   });
 
-  it('switches instruments, timeframes, indicators, and views inside ReplayDesk', async () => {
+  it('switches instruments, timeframes, all 21 indicators (including Volume), and views inside ReplayDesk', async () => {
     const symRes = await evaluateWebsiteVoiceQuery('Switch to EUR/USD', makeContext());
     expect(symRes.command).toEqual({ type: 'switch_instrument', symbol: 'EUR/USD' });
 
@@ -219,6 +298,12 @@ describe('ReplayDesk Siri Website Voice Assistant', () => {
 
     const indRes = await evaluateWebsiteVoiceQuery('Add Bollinger Bands', makeContext());
     expect(indRes.command).toEqual({ type: 'add_indicator', name: 'BOLLINGER' });
+
+    const volIndRes = await evaluateWebsiteVoiceQuery('Add volume indicator', makeContext());
+    expect(volIndRes.command).toEqual({ type: 'add_indicator', name: 'VOLUME' });
+
+    const volPanelRes = await evaluateWebsiteVoiceQuery('Open volume profile', makeContext());
+    expect(volPanelRes.command).toEqual({ type: 'open_dock', tab: 'volume' });
 
     const btRes = await evaluateWebsiteVoiceQuery('Open backtester', makeContext());
     expect(btRes.command).toEqual({ type: 'navigate_view', view: 'backtest' });

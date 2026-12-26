@@ -43,13 +43,19 @@ export type VoiceWebsiteCommand =
   | { type: 'apply_core4'; withVwap: boolean }
   | { type: 'clear_indicators' }
   | { type: 'place_quick_order'; direction: 'LONG' | 'SHORT' }
-  | { type: 'close_all_positions' };
+  | { type: 'close_all_positions' }
+  | { type: 'dismiss_orb' };
 
 export interface VoiceActionResult {
   action: 'navigate' | 'answer';
   path?: string;
   reply: string;
   command?: VoiceWebsiteCommand;
+}
+
+export interface WakeWordParseResult {
+  matched: boolean;
+  remainder: string;
 }
 
 export interface WebsiteVoiceContext {
@@ -79,6 +85,45 @@ export interface WebsiteVoiceContext {
   sessionsCount: number;
   notesCount: number;
   unreadAlertsCount: number;
+}
+
+export const WAKE_WORD_DISPLAY = 'Hey, help me';
+
+const WAKE_PHRASE_REGEX =
+  /\b(?:hey|hay|hi|hello|okay|ok)(?:[\s,!.?-]+(?:orb|siri|assistant|replay\s*desk|there|bro))?[\s,!.?-]+(?:can\s+you\s+|could\s+you\s+|please\s+)?help\s+me\b/i;
+
+const WAKE_FILLER_ONLY_REGEX =
+  /^(?:[\s,!.?:\-]+)?(?:out|please|now|right\s+now|here|bro|buddy|with\s+my\s+work|from\s+my\s+work|with\s+this|with\s+something)?[\s,!.?:\-]*$/i;
+
+/**
+ * Detects the "Hey, help me" wake command (including common speech-to-text punctuation
+ * and phonetic variants like "hay help me") and extracts any follow-up command spoken
+ * in the same breath (e.g. "Hey, help me open my journal" -> remainder: "open my journal").
+ */
+export function parseWakeWord(rawText: string): WakeWordParseResult {
+  const input = rawText.trim();
+  if (!input) return { matched: false, remainder: '' };
+
+  const match = WAKE_PHRASE_REGEX.exec(input);
+  if (!match) {
+    return { matched: false, remainder: input };
+  }
+
+  const tail = input.slice(match.index + match[0].length);
+  if (WAKE_FILLER_ONLY_REGEX.test(tail)) {
+    return { matched: true, remainder: '' };
+  }
+
+  const cleanedTail = tail
+    .replace(/^[\s,!.?:\-]+/, '')
+    .replace(/^(?:please\s+|can\s+you\s+|could\s+you\s+|to\s+)/i, '')
+    .trim();
+
+  if (WAKE_FILLER_ONLY_REGEX.test(cleanedTail)) {
+    return { matched: true, remainder: '' };
+  }
+
+  return { matched: true, remainder: cleanedTail };
 }
 
 const WEBSITE_ONLY_REFUSAL =
@@ -121,28 +166,32 @@ const INDICATOR_ALIASES: { name: string; label: string; pattern: RegExp }[] = [
   { name: 'CCI', label: 'CCI', pattern: /\b(cci|commodity\s+channel\s+index)\b/i },
   { name: 'ROC', label: 'Rate of Change', pattern: /\b(roc|rate\s+of\s+change)\b/i },
   { name: 'OBV', label: 'On-Balance Volume', pattern: /\b(obv|on\s+balance\s+volume)\b/i },
+  { name: 'VOLUME', label: 'Volume', pattern: /\b(volume\s+(indicator|bars?|oscillator)|add\s+volume)\b/i },
 ];
 
 function fmtUsd(val: number): string {
-  const abs = Math.abs(val).toLocaleString('en-US', {
+  const num = Number.isFinite(val) ? val : 0;
+  const abs = Math.abs(num).toLocaleString('en-US', {
     minimumFractionDigits: 2,
     maximumFractionDigits: 2,
   });
-  return val < 0 ? `-$${abs}` : `$${abs}`;
+  return num < 0 ? `-$${abs}` : `$${abs}`;
 }
 
 function fmtSignedUsd(val: number): string {
-  const abs = Math.abs(val).toLocaleString('en-US', {
+  const num = Number.isFinite(val) ? val : 0;
+  const abs = Math.abs(num).toLocaleString('en-US', {
     minimumFractionDigits: 2,
     maximumFractionDigits: 2,
   });
-  if (val > 0) return `+$${abs}`;
-  if (val < 0) return `-$${abs}`;
+  if (num > 0) return `+$${abs}`;
+  if (num < 0) return `-$${abs}`;
   return `$0.00`;
 }
 
 function fmtPrice(val: number, precision = 2): string {
-  return val.toLocaleString('en-US', {
+  const num = Number.isFinite(val) ? val : 0;
+  return num.toLocaleString('en-US', {
     minimumFractionDigits: precision,
     maximumFractionDigits: precision,
   });
@@ -157,17 +206,23 @@ function precisionForSymbol(symbol: string, ctx: WebsiteVoiceContext): number {
 
 function describeSinglePosition(pos: OpenPosition, ctx: WebsiteVoiceContext): string {
   const prec = precisionForSymbol(pos.symbol, ctx);
+  const lots = Number(pos.lots ?? 0);
+  const upnl = Number(pos.unrealized_pnl ?? 0);
   const pnlWord =
-    pos.unrealized_pnl > 0
-      ? `an unrealized profit of ${fmtSignedUsd(pos.unrealized_pnl)}`
-      : pos.unrealized_pnl < 0
-      ? `an unrealized loss of ${fmtSignedUsd(pos.unrealized_pnl)}`
+    upnl > 0
+      ? `an unrealized profit of ${fmtSignedUsd(upnl)}`
+      : upnl < 0
+      ? `an unrealized loss of ${fmtSignedUsd(upnl)}`
       : 'breakeven ($0.00 unrealized P&L)';
   const stops: string[] = [];
-  if (pos.stop_loss !== null) stops.push(`stop-loss at ${fmtPrice(pos.stop_loss, prec)}`);
-  if (pos.take_profit !== null) stops.push(`take-profit at ${fmtPrice(pos.take_profit, prec)}`);
+  if (pos.stop_loss !== null && pos.stop_loss !== undefined) {
+    stops.push(`stop-loss at ${fmtPrice(pos.stop_loss, prec)}`);
+  }
+  if (pos.take_profit !== null && pos.take_profit !== undefined) {
+    stops.push(`take-profit at ${fmtPrice(pos.take_profit, prec)}`);
+  }
   const stopText = stops.length > 0 ? `, with ${stops.join(' and ')}` : '';
-  return `${pos.direction} ${pos.lots.toFixed(2)} lots on ${pos.symbol} (${pos.leverage}x ${pos.margin_mode.toLowerCase()}) entered at ${fmtPrice(pos.entry_price, prec)}, currently at ${fmtPrice(pos.mark_price, prec)} with ${pnlWord}${stopText}`;
+  return `${pos.direction} ${lots.toFixed(2)} lots on ${pos.symbol} (${pos.leverage}x ${pos.margin_mode.toLowerCase()}) entered at ${fmtPrice(pos.entry_price, prec)}, currently at ${fmtPrice(pos.mark_price, prec)} with ${pnlWord}${stopText}`;
 }
 
 export function buildTradesStatusReply(ctx: WebsiteVoiceContext): string {
@@ -183,7 +238,7 @@ export function buildTradesStatusReply(ctx: WebsiteVoiceContext): string {
       return `Yes, you have taken a trade. You are currently in a ${summary}.${closedNote}`;
     }
 
-    const totalUnrealized = positions.reduce((acc, p) => acc + p.unrealized_pnl, 0);
+    const totalUnrealized = positions.reduce((acc, p) => acc + Number(p.unrealized_pnl ?? 0), 0);
     const details = positions
       .slice(0, 3)
       .map((p) => describeSinglePosition(p, ctx))
@@ -193,14 +248,19 @@ export function buildTradesStatusReply(ctx: WebsiteVoiceContext): string {
   }
 
   if (trades.length > 0) {
-    const latest = trades[0];
+    const latest = trades.reduce(
+      (best, cur) => ((cur.exit_timestamp ?? 0) >= (best.exit_timestamp ?? 0) ? cur : best),
+      trades[0]
+    );
     const prec = precisionForSymbol(latest.instrument, ctx);
-    const outcome = latest.net_pnl >= 0 ? 'net profit' : 'net loss';
+    const netPnl = Number(latest.net_pnl ?? 0);
+    const lots = Number(latest.lot_size ?? 0);
+    const outcome = netPnl >= 0 ? 'net profit' : 'net loss';
     const pendingNote =
       pendingOrders.length > 0
         ? ` You also have ${pendingOrders.length} pending ${pendingOrders.length === 1 ? 'order' : 'orders'} waiting to trigger.`
         : '';
-    return `Yes, you have taken ${trades.length} completed ${trades.length === 1 ? 'trade' : 'trades'}, though you have no open position right now. Your latest trade was a ${latest.direction} on ${latest.instrument} (${latest.lot_size.toFixed(2)} lots) from ${fmtPrice(latest.entry_price, prec)} to ${fmtPrice(latest.exit_price, prec)}, closed with a ${outcome} of ${fmtSignedUsd(latest.net_pnl)}.${pendingNote}`;
+    return `Yes, you have taken ${trades.length} completed ${trades.length === 1 ? 'trade' : 'trades'}, though you have no open position right now. Your latest trade was a ${latest.direction} on ${latest.instrument} (${lots.toFixed(2)} lots) from ${fmtPrice(latest.entry_price, prec)} to ${fmtPrice(latest.exit_price, prec)}, closed with a ${outcome} of ${fmtSignedUsd(netPnl)}.${pendingNote}`;
   }
 
   if (pendingOrders.length > 0) {
@@ -220,7 +280,7 @@ export function buildStatsSummaryReply(ctx: WebsiteVoiceContext, openingPanel: b
 
   const balance = acc?.current_balance ?? 100000;
   const equity = acc?.current_equity ?? balance;
-  const retPct = acc?.return_percentage ?? 0;
+  const retPct = Number(acc?.return_percentage ?? 0);
   const totalTrades = qual?.total_trades ?? ctx.trades.length;
   const winRate = qual?.win_rate_pct ?? 0;
   const wins = qual?.winning_trades ?? ctx.trades.filter((t) => t.net_pnl > 0).length;
@@ -266,16 +326,29 @@ export async function evaluateWebsiteVoiceQuery(
   rawText: string,
   ctx: WebsiteVoiceContext
 ): Promise<VoiceActionResult> {
-  const cleaned = rawText.trim();
-  const q = cleaned.toLowerCase();
-
-  if (!q) {
+  const trimmed = rawText.trim();
+  if (!trimmed) {
     return {
       action: 'answer',
       reply:
         "I didn't catch that. Ask me about your trades, stats, account balance, chart price, or tell me which ReplayDesk section to open.",
     };
   }
+
+  // Strip the "Hey, help me" wake prefix if included in a spoken or typed command
+  const wakeParsed = parseWakeWord(trimmed);
+  if (wakeParsed.matched) {
+    if (!wakeParsed.remainder) {
+      return {
+        action: 'answer',
+        reply:
+          "I'm here and ready to help with your work on ReplayDesk. Ask me if any trades have been taken, say 'check my stats' or 'open my journal', or control any chart feature.",
+      };
+    }
+    return evaluateWebsiteVoiceQuery(wakeParsed.remainder, ctx);
+  }
+
+  const q = trimmed.toLowerCase();
 
   // 1. Strict guardrail against external websites / non-ReplayDesk general world queries
   if (EXTERNAL_SITE_PATTERNS.test(q)) {
@@ -298,7 +371,7 @@ export async function evaluateWebsiteVoiceQuery(
   // 2. Journal Navigation ("open my journal", "open his journal", "show trade journal")
   if (
     /\b(journal)\b/i.test(q) &&
-    (hasNavVerb || /^(my\s+)?(trade\s+)?journal$/i.test(q))
+    (hasNavVerb || /^(?:with\s+)?(my\s+|his\s+|the\s+)?(trade\s+)?journal$/i.test(q))
   ) {
     const tradeCount = ctx.trades.length;
     const noteCount = ctx.notesCount;
@@ -315,10 +388,10 @@ export async function evaluateWebsiteVoiceQuery(
 
   // 3. Stats / Analytics / Performance (both "check/open my stats" -> opens & tells stats, and "tell me my stats" / "win rate" -> tells stats)
   const isStatsTopic =
-    /\b(stat|stats|statistics|analytics|win\s*rate|profit\s*factor|drawdown|max\s*drawdown|sharpe|performance|monte\s*carlo|risk\s*attribution)\b/i.test(q);
+    /\b(stat|stats|statistics|analytics|win\s*rate|profit\s*factor|drawdown|max\s*drawdown|sharpe|performance|monte\s*carlo|risk\s*attribution|risk\s*alerts?)\b/i.test(q);
   if (isStatsTopic) {
     const shouldOpenStats =
-      hasNavVerb || /^(my\s+)?(stats|statistics|analytics|performance)$/i.test(q);
+      hasNavVerb || /^(?:with\s+)?(my\s+|his\s+|the\s+)?(stats|statistics|analytics|performance)$/i.test(q);
     if (shouldOpenStats) {
       return {
         action: 'navigate',
@@ -333,7 +406,7 @@ export async function evaluateWebsiteVoiceQuery(
     };
   }
 
-  // 4. Close all positions command (must come before generic "trades/positions" status query)
+  // 4. Close all positions command (must come before generic "trades/positions" or orb dismissal)
   if (/\b(close|exit|flatten)\s+(all\s+)?(my\s+)?(open\s+)?(positions?|trades?)\b/i.test(q)) {
     if (ctx.positions.length === 0) {
       return {
@@ -410,7 +483,7 @@ export async function evaluateWebsiteVoiceQuery(
     return { action: 'answer', reply: summary };
   }
 
-  // 7. Trades Taken / Active Positions Check ("is there any trades which have been taken?", "have I taken any trades?", "do I have any open positions?", "open positions")
+  // 7. Trades Taken / Active Positions Check ("is there any trades which have been taken?", "have I taken any trades?", "do I have any open positions?")
   const isTradesOrPositionsQuery =
     /\b(trades?\s+(which\s+)?(have\s+|has\s+)?been\s+taken|taken\s+any\s+trades?|any\s+trades?\s+taken|have\s+i\s+(taken|placed|made|executed)\s+any\s+trades?|did\s+i\s+take\s+any\s+trades?|any\s+(open\s+|active\s+)?(trades?|positions?)|open\s+positions?|current\s+positions?|my\s+positions?|my\s+trades?|am\s+i\s+in\s+a(ny)?\s+(trade|position)|what\s+(trade|position)s?\s+(am\s+i|do\s+i)|how\s+(is|are)\s+my\s+(trade|position)s?|trade\s+history)\b/i.test(
       q
@@ -484,7 +557,7 @@ export async function evaluateWebsiteVoiceQuery(
   }
 
   // 9. Navigation to Main Views & Dock Panels
-  if (/\b(watchlist|markets?\s+list)\b/i.test(q) && (hasNavVerb || /^watchlist$/i.test(q))) {
+  if (/\b(watchlist|markets?\s+list)\b/i.test(q) && (hasNavVerb || /^(?:with\s+)?watchlist$/i.test(q))) {
     return {
       action: 'navigate',
       path: '/watchlist',
@@ -517,6 +590,15 @@ export async function evaluateWebsiteVoiceQuery(
       path: '/backtest',
       command: { type: 'navigate_view', view: 'backtest' },
       reply: 'Opening the Strategy Backtester where you can configure entry and exit rules and replay backtested trades.',
+    };
+  }
+
+  if (/\b(volume\s+analysis|volume\s+profile|point\s+of\s+control|value\s+area)\b/i.test(q)) {
+    return {
+      action: 'navigate',
+      path: '/volume',
+      command: { type: 'open_dock', tab: 'volume' },
+      reply: `Opening Volume Analysis for ${ctx.symbol} (${ctx.timeframe}), showing Point of Control, Value Area High and Low, and session tick volume.`,
     };
   }
 
@@ -559,15 +641,6 @@ export async function evaluateWebsiteVoiceQuery(
     return {
       action: 'answer',
       reply: `ReplayDesk supports closed-bar price, RSI, EMA/SMA crossover, MACD, and Bollinger Band alerts during Bar Replay and Live mode. You currently have ${ctx.unreadAlertsCount} unread alert ${ctx.unreadAlertsCount === 1 ? 'notification' : 'notifications'}. Say "open alerts" to manage them.`,
-    };
-  }
-
-  if (/\b(volume\s+analysis|volume\s+profile|point\s+of\s+control|value\s+area)\b/i.test(q)) {
-    return {
-      action: 'navigate',
-      path: '/volume',
-      command: { type: 'open_dock', tab: 'volume' },
-      reply: `Opening Volume Analysis for ${ctx.symbol} (${ctx.timeframe}), showing Point of Control, Value Area High and Low, and session tick volume.`,
     };
   }
 
@@ -826,7 +899,20 @@ export async function evaluateWebsiteVoiceQuery(
     };
   }
 
-  // 14. Instrument & Timeframe Switching or Price Queries
+  // 14. Dismiss / Hide the Siri Orb when the user finishes their work
+  if (
+    /^(?:thanks?(?:\s+you)?|thank\s+you(?:\s+so\s+much|\s+very\s+much)?|bye|goodbye|that'?s\s+all|i'?m\s+done|nothing\s+else|dismiss|go\s+to\s+sleep|(?:close|hide|dismiss|minimize|exit)(?:\s+(?:the\s+|this\s+)?(?:orb|assistant|siri|voice\s+assistant))?)[.!?]*$/i.test(
+      q
+    )
+  ) {
+    return {
+      action: 'answer',
+      command: { type: 'dismiss_orb' },
+      reply: `Anytime! Say "${WAKE_WORD_DISPLAY}" whenever you need me again.`,
+    };
+  }
+
+  // 15. Instrument & Timeframe Switching or Price Queries
   const matchedInst = matchInstrument(q);
   const matchedTf = matchTimeframe(q);
 
@@ -885,7 +971,7 @@ export async function evaluateWebsiteVoiceQuery(
     };
   }
 
-  // 15. Active Chart / Workspace Status & ReplayDesk Website Knowledge Q&A
+  // 16. Active Chart / Workspace Status & ReplayDesk Website Knowledge Q&A
   if (/\b(what\s+(symbol|instrument|market|pair)|what\s+timeframe|what\s+mode|where\s+am\s+i|current\s+chart)\b/i.test(q)) {
     const mode = ctx.liveMode ? 'Live Chart mode' : ctx.replayActive ? 'Bar Replay mode' : 'Historical Chart mode';
     const px = ctx.currentPrice !== null ? ` at ${fmtPrice(ctx.currentPrice, ctx.precision)}` : '';
@@ -926,11 +1012,11 @@ export async function evaluateWebsiteVoiceQuery(
     return {
       action: 'answer',
       reply:
-        "Hi! I'm your ReplayDesk Voice Assistant. Ask me if any trades have been taken, say 'check my stats' or 'open my journal', ask for your account balance or current chart price, switch instruments or timeframes, add indicators, or navigate to Watchlist, Explore, Calendar, Backtest, Alerts, or Profile.",
+        `Hi! Say "${WAKE_WORD_DISPLAY}" anytime to summon me. Ask if any trades have been taken, say "check my stats" or "open my journal", ask for your account balance or chart price, switch instruments or timeframes, add indicators, or navigate anywhere on ReplayDesk.`,
     };
   }
 
-  // 16. Strict Website-Only Fallback for anything outside ReplayDesk
+  // 17. Strict Website-Only Fallback for anything outside ReplayDesk
   return {
     action: 'answer',
     reply: WEBSITE_ONLY_REFUSAL,
