@@ -179,5 +179,16 @@ class TestLiveChartMode(unittest.TestCase):
                 rest_body = r_rest.json()
                 self.assertFalse(rest_body["is_live"])
                 self.assertEqual(len(rest_body["restored_drawings"]), 1)
+
+            # Verify /api/markets/live streams all 10 markets with live price, bid/ask, change, and sparkline
+            r_all = client.get("/api/markets/live")
+            self.assertEqual(r_all.status_code, 200, r_all.text)
+            tickers = r_all.json()["tickers"]
+            self.assertEqual(len(tickers), 10)
+            for tk in tickers:
+                self.assertIsNotNone(tk["price"])
+                self.assertGreater(tk["price"], 0)
+                self.assertGreaterEqual(tk["ask"], tk["bid"])
+                self.assertGreaterEqual(len(tk["sparkline"]), 1)
         finally:
             config.DB_PATH = prev_db

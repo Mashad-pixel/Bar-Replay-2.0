@@ -102,46 +102,50 @@ function makeContext(overrides?: Partial<WebsiteVoiceContext>): WebsiteVoiceCont
   };
 }
 
-describe('parseWakeWord ("Hey, help me")', () => {
-  it('matches "Hey, help me" across punctuation and ASR phonetic variants', () => {
-    expect(parseWakeWord('Hey, help me')).toEqual({ matched: true, remainder: '' });
-    expect(parseWakeWord('hey help me!')).toEqual({ matched: true, remainder: '' });
-    expect(parseWakeWord('Hay, help me')).toEqual({ matched: true, remainder: '' });
-    expect(parseWakeWord('Hey help me please')).toEqual({ matched: true, remainder: '' });
-    expect(parseWakeWord('Hey, help me with my work')).toEqual({ matched: true, remainder: '' });
-    expect(parseWakeWord('um... Hey, help me')).toEqual({ matched: true, remainder: '' });
+describe('parseWakeWord ("Orb")', () => {
+  it('matches "Orb" across punctuation, greetings, and ASR variants', () => {
+    expect(parseWakeWord('Orb')).toEqual({ matched: true, remainder: '' });
+    expect(parseWakeWord('orb!')).toEqual({ matched: true, remainder: '' });
+    expect(parseWakeWord('Hey Orb')).toEqual({ matched: true, remainder: '' });
+    expect(parseWakeWord('Hi, Orb!')).toEqual({ matched: true, remainder: '' });
+    expect(parseWakeWord('Okay Orb')).toEqual({ matched: true, remainder: '' });
+    expect(parseWakeWord('Orb please')).toEqual({ matched: true, remainder: '' });
+    expect(parseWakeWord('Orb, help me')).toEqual({ matched: true, remainder: '' });
+    expect(parseWakeWord('um... Orb')).toEqual({ matched: true, remainder: '' });
   });
 
-  it('extracts trailing commands spoken in the same sentence after "Hey, help me"', () => {
-    expect(parseWakeWord('Hey, help me open my journal')).toEqual({
+  it('extracts trailing commands spoken in the same sentence after "Orb"', () => {
+    expect(parseWakeWord('Orb, open my journal')).toEqual({
       matched: true,
       remainder: 'open my journal',
     });
-    expect(parseWakeWord('Hey, help me, is there any trades which have been taken?')).toEqual({
+    expect(parseWakeWord('Orb, is there any trades which have been taken?')).toEqual({
       matched: true,
       remainder: 'is there any trades which have been taken?',
     });
-    expect(parseWakeWord('Hey help me to check my stats')).toEqual({
+    expect(parseWakeWord('Hey Orb check my stats')).toEqual({
       matched: true,
       remainder: 'check my stats',
     });
   });
 
-  it('does not trigger on unrelated background speech', () => {
+  it('does not trigger wake word on dismissal ("Hide orb") or words containing "orb" as substring', () => {
+    expect(parseWakeWord('Hide orb').matched).toBe(false);
+    expect(parseWakeWord('Close the orb').matched).toBe(false);
+    expect(parseWakeWord('Absorb the selling pressure').matched).toBe(false);
     expect(parseWakeWord('Looking at this 15m candle on gold').matched).toBe(false);
     expect(parseWakeWord('Open my journal').matched).toBe(false);
-    expect(parseWakeWord('Price crossed resistance').matched).toBe(false);
   });
 });
 
 describe('ReplayDesk Siri Website Voice Assistant', () => {
-  it('handles "Hey, help me" wake command both standalone and combined with commands', async () => {
-    const greet = await evaluateWebsiteVoiceQuery('Hey, help me', makeContext());
+  it('handles "Orb" wake command both standalone and combined with commands', async () => {
+    const greet = await evaluateWebsiteVoiceQuery('Orb', makeContext());
     expect(greet.action).toBe('answer');
     expect(greet.reply).toContain('ready to help with your work on ReplayDesk');
 
     const oneBreath = await evaluateWebsiteVoiceQuery(
-      'Hey, help me open my journal',
+      'Orb, open my journal',
       makeContext()
     );
     expect(oneBreath.action).toBe('navigate');
@@ -152,7 +156,7 @@ describe('ReplayDesk Siri Website Voice Assistant', () => {
   it('dismisses the orb back to standby when user says thank you or hide orb', async () => {
     const thanks = await evaluateWebsiteVoiceQuery('Thank you', makeContext());
     expect(thanks.command).toEqual({ type: 'dismiss_orb' });
-    expect(thanks.reply).toContain('Hey, help me');
+    expect(thanks.reply).toContain('Orb');
 
     const hide = await evaluateWebsiteVoiceQuery('Hide orb', makeContext());
     expect(hide.command).toEqual({ type: 'dismiss_orb' });

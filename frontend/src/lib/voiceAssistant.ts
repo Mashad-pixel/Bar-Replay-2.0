@@ -4,6 +4,7 @@ import type {
   ChartType,
   IndicatorConfig,
   InstrumentSpec,
+  MarketTickerSnapshot,
   OpenPosition,
   PendingOrder,
   Timeframe,
@@ -85,24 +86,31 @@ export interface WebsiteVoiceContext {
   sessionsCount: number;
   notesCount: number;
   unreadAlertsCount: number;
+  liveTickers?: Record<string, MarketTickerSnapshot>;
 }
 
-export const WAKE_WORD_DISPLAY = 'Hey, help me';
+export const WAKE_WORD_DISPLAY = 'Orb';
+
+const DISMISS_ORB_PHRASE_REGEX =
+  /\b(?:hide|close|dismiss|minimize|exit)\s+(?:the\s+|this\s+)?orbs?\b/i;
 
 const WAKE_PHRASE_REGEX =
-  /\b(?:hey|hay|hi|hello|okay|ok)(?:[\s,!.?-]+(?:orb|siri|assistant|replay\s*desk|there|bro))?[\s,!.?-]+(?:can\s+you\s+|could\s+you\s+|please\s+)?help\s+me\b/i;
+  /(?:^|[\s,!.?-]+)(?:(?:hey|hay|hi|hello|okay|ok|yo)[\s,!.?-]+)?orbs?\b/i;
 
 const WAKE_FILLER_ONLY_REGEX =
-  /^(?:[\s,!.?:\-]+)?(?:out|please|now|right\s+now|here|bro|buddy|with\s+my\s+work|from\s+my\s+work|with\s+this|with\s+something)?[\s,!.?:\-]*$/i;
+  /^(?:[\s,!.?:\-]+)?(?:help(?:\s+me)?(?:\s+out)?|please|now|right\s+now|here|bro|buddy|there|with\s+my\s+work|from\s+my\s+work|with\s+this|with\s+something)?[\s,!.?:\-]*$/i;
 
 /**
- * Detects the "Hey, help me" wake command (including common speech-to-text punctuation
- * and phonetic variants like "hay help me") and extracts any follow-up command spoken
- * in the same breath (e.g. "Hey, help me open my journal" -> remainder: "open my journal").
+ * Detects the "Orb" wake command (including "Orb", "Hey Orb", "Hi Orb", "Okay Orb")
+ * and extracts any follow-up command spoken in the same breath
+ * (e.g. "Orb, open my journal" -> remainder: "open my journal").
  */
 export function parseWakeWord(rawText: string): WakeWordParseResult {
   const input = rawText.trim();
   if (!input) return { matched: false, remainder: '' };
+  if (DISMISS_ORB_PHRASE_REGEX.test(input)) {
+    return { matched: false, remainder: input };
+  }
 
   const match = WAKE_PHRASE_REGEX.exec(input);
   if (!match) {
@@ -116,7 +124,7 @@ export function parseWakeWord(rawText: string): WakeWordParseResult {
 
   const cleanedTail = tail
     .replace(/^[\s,!.?:\-]+/, '')
-    .replace(/^(?:please\s+|can\s+you\s+|could\s+you\s+|to\s+)/i, '')
+    .replace(/^(?:help\s+me\s+(?:to\s+|with\s+)?|please\s+|can\s+you\s+|could\s+you\s+|to\s+)/i, '')
     .trim();
 
   if (WAKE_FILLER_ONLY_REGEX.test(cleanedTail)) {
@@ -919,11 +927,19 @@ export async function evaluateWebsiteVoiceQuery(
   const isPriceQuery = /\b(price|trading\s+at|quote|bid|ask|spread|how\s+much\s+is)\b/i.test(q);
   if (isPriceQuery) {
     if (matchedInst && matchedInst.symbol !== ctx.symbol) {
+      const tk = ctx.liveTickers?.[matchedInst.symbol];
+      if (tk) {
+        const chgStr = `${tk.change_pct >= 0 ? '+' : ''}${tk.change_pct.toFixed(2)}%`;
+        return {
+          action: 'answer',
+          reply: `${matchedInst.label} is currently streaming live at ${fmtPrice(tk.price, tk.price_precision)} (${chgStr} today). Bid is ${fmtPrice(tk.bid, tk.price_precision)} and Ask is ${fmtPrice(tk.ask, tk.price_precision)}. Say "switch to ${matchedInst.symbol}" to open its chart.`,
+        };
+      }
       return {
         action: 'navigate',
         path: '/chart',
         command: { type: 'switch_instrument', symbol: matchedInst.symbol },
-        reply: `Switching your chart to ${matchedInst.label} so you can view its current price.`,
+        reply: `Switching your chart to ${matchedInst.label} so you can view its live price.`,
       };
     }
     if (ctx.currentPrice === null) {

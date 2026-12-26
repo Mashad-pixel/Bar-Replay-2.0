@@ -425,6 +425,8 @@ class ReplayEngine:
         spec = get_instrument(symbol)
         base_df = self.data_store.load_bars(spec.symbol)
         stored_last_ts = int(base_df["time"].iloc[-1]) if not base_df.empty else 0
+        if hasattr(self.live_feed, "seed_symbol"):
+            self.live_feed.seed_symbol(spec.symbol, base_df)
 
         quote = self.live_feed.refresh_live(spec.symbol, stored_last_ts=stored_last_ts, force_backfill=True)
         merged = self.live_feed.merge_with_dataframe(spec.symbol, base_df)
@@ -475,6 +477,8 @@ class ReplayEngine:
         sym = self.clock.symbol
         base_df = self.data_store.load_bars(sym)
         stored_last_ts = int(base_df["time"].iloc[-1]) if not base_df.empty else 0
+        if hasattr(self.live_feed, "seed_symbol"):
+            self.live_feed.seed_symbol(sym, base_df)
         prev_ts = self.clock.current_ts
 
         quote = self.live_feed.refresh_live(sym, stored_last_ts=stored_last_ts, force_backfill=False)

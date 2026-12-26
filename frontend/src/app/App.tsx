@@ -31,7 +31,7 @@ import { VoiceOrbAssistant } from '../components/voice/VoiceOrbAssistant';
 import type { VoiceActionResult } from '../lib/voiceAssistant';
 import {
   ChartDrawing, ChartType, DrawingTool, IndicatorConfig, InstrumentSpec,
-  ReplayStatePayload, Timeframe, UpdateInterval,
+  MarketTickerSnapshot, ReplayStatePayload, Timeframe, UpdateInterval,
 } from '../types/simulator';
 
 const TIMEFRAMES: Timeframe[] = ['1m', '5m', '15m', '30m', '45m', '1h', '2h', '4h', '1W'];
@@ -124,6 +124,7 @@ export default function App() {
   const [dockTab, setDockTab] = useState<DockTab>('positions');
   const [sessions, setSessions] = useState<any[]>([]);
   const [notes, setNotes] = useState<any[]>([]);
+  const [liveTickers, setLiveTickers] = useState<Record<string, MarketTickerSnapshot>>({});
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [infoMsg, setInfoMsg] = useState<string | null>(null);
 
@@ -246,16 +247,48 @@ export default function App() {
           setDrawings(loadSavedDrawings(clk.symbol));
           if (saved.is_live) {
             setLiveMode(true);
-          } else if (clk.current_ts < clk.end_ts && clk.status !== 'COMPLETED') {
-            setShowReplayBar(true);
+            return;
           }
+          // Only stay in historical mode on startup if user was actively mid-replay; otherwise launch Live Chart!
+          if (clk.step_count > 0 && clk.current_ts < clk.end_ts && clk.status !== 'COMPLETED') {
+            setShowReplayBar(true);
+            return;
+          }
+          await initLive(clk.symbol, clk.chart_timeframe);
           return;
         }
       } catch {
-        // backend not reachable yet: fall through to the normal start
+        // backend not reachable yet: fall through to live start
       }
-      initReplay('XAU/USD', 'LATEST');
+      initLive('XAU/USD', '15m');
     })();
+  }, []);
+
+  // Poll all 10 live markets continuously so Watchlist, Explore, Ticker Strip, and Voice Orb stay live
+  useEffect(() => {
+    let alive = true;
+    let inFlight = false;
+    const pullTickers = async () => {
+      if (inFlight) return;
+      inFlight = true;
+      try {
+        const res = await api.listLiveMarkets();
+        if (!alive) return;
+        const map: Record<string, MarketTickerSnapshot> = {};
+        for (const t of res.tickers) map[t.symbol] = t;
+        setLiveTickers(map);
+      } catch {
+        // transient hiccup
+      } finally {
+        inFlight = false;
+      }
+    };
+    void pullTickers();
+    const id = window.setInterval(pullTickers, 1300);
+    return () => {
+      alive = false;
+      window.clearInterval(id);
+    };
   }, []);
 
   useEffect(() => {
@@ -291,7 +324,7 @@ export default function App() {
       } finally {
         inFlight = false;
       }
-    }, 3000);
+    }, 1200);
     return () => window.clearInterval(id);
   }, [liveMode, applyState]);
 
@@ -558,11 +591,19 @@ export default function App() {
     }
   };
 
-  const openInstrumentInChart = (sym: string) => {
+  const openInstrumentInChart = (sym: string, mode?: 'live' | 'replay') => {
     setSymbol(sym);
     setActiveView('chart');
-    if (liveMode) initLive(sym, timeframe);
-    else initReplay(sym, 'DATE_TIME');
+    if (mode === 'live') {
+      void initLive(sym, timeframe);
+    } else if (mode === 'replay') {
+      setShowReplayBar(true);
+      void initReplay(sym, 'DATE_TIME');
+    } else if (liveMode) {
+      void initLive(sym, timeframe);
+    } else {
+      void initReplay(sym, 'DATE_TIME');
+    }
   };
 
   // ---- Multi-chart workspace ----
@@ -861,10 +902,48 @@ export default function App() {
 
   return (
     <div className="flex flex-col h-screen w-screen bg-[#0c0f14] text-white overflow-hidden select-none">
+      {/* LIVE ALL-MARKETS STREAMING TICKER STRIP */}
+      {Object.keys(liveTickers).length > 0 && (
+        <div className="h-[24px] shrink-0 bg-[#070a10] border-b border-[#172030] px-2 flex items-center gap-3 overflow-x-auto [scrollbar-width:none] text-[10.5px]">
+          <span className="inline-flex items-center gap-1 text-[9.5px] font-bold uppercase tracking-wider text-emerald-400 shrink-0">
+            <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
+            LIVE
+          </span>
+          {Object.values(liveTickers).map((tk) => {
+            const up = tk.change_pct >= 0;
+            const active = tk.symbol === symbol;
+            return (
+              <button
+                key={tk.symbol}
+                type="button"
+                onClick={() => guardDrawings(() => openInstrumentInChart(tk.symbol, 'live'))}
+                className={`inline-flex items-center gap-1.5 px-1.5 py-0.5 rounded shrink-0 transition ${
+                  active ? 'bg-[#162136] text-white' : 'text-[#94a3b8] hover:text-white'
+                }`}
+                title={`Switch to live ${tk.display_name} chart`}
+              >
+                <span className="font-semibold text-[#e2e8f0]">{tk.symbol}</span>
+                <span className="font-mono tabular-nums text-white">
+                  {tk.price.toLocaleString('en-US', {
+                    minimumFractionDigits: tk.price_precision,
+                    maximumFractionDigits: tk.price_precision,
+                  })}
+                </span>
+                <span className={`font-mono font-semibold tabular-nums ${up ? 'text-emerald-400' : 'text-rose-400'}`}>
+                  {up ? '+' : ''}
+                  {tk.change_pct.toFixed(2)}%
+                </span>
+              </button>
+            );
+          })}
+        </div>
+      )}
+
       {/* ACTIVE MAIN VIEW */}
       {activeView === 'watchlist' && (
         <WatchlistView
           instruments={instruments}
+          tickers={liveTickers}
           activeSymbol={symbol}
           onSelectInstrument={openInstrumentInChart}
           onOpenDataTab={() => openDockSection('data')}
@@ -874,6 +953,8 @@ export default function App() {
       {activeView === 'explore' && (
         <ExploreView
           instruments={instruments}
+          tickers={liveTickers}
+          positions={state.positions || []}
           analytics={state.analytics}
           trades={state.trades || []}
           sessions={sessions}
@@ -888,6 +969,7 @@ export default function App() {
       {activeView === 'journal' && (
         <JournalView
           trades={state.trades || []}
+          positions={state.positions || []}
           analytics={state.analytics}
           notes={notes}
           activeSymbol={symbol}
@@ -920,12 +1002,14 @@ export default function App() {
       {activeView === 'profile' && (
         <ProfileView
           analytics={state.analytics}
+          positionsCount={(state.positions || []).length}
           sessionsCount={sessions.length}
           onOpenSettings={() => setSettingsOpen(true)}
           onOpenSessions={() => openDockSection('sessions')}
           onOpenData={() => openDockSection('data')}
+          onOpenAnalytics={() => openDockSection('analytics')}
           onAuthChanged={() => {
-            initReplay(symbol, 'DATE_TIME');
+            initLive(symbol, timeframe);
             api.listSessions().then(setSessions).catch(() => {});
           }}
         />
@@ -1262,7 +1346,7 @@ export default function App() {
               supportedIndicators={supportedInds}
               indicatorDefaults={DEFAULT_PARAMS}
               frontierTs={state.clock?.current_ts ?? null}
-              refreshKey={`${state.clock?.current_ts ?? ''}|${state.live_quote?.timestamp ?? ''}|${state.clock?.status ?? ''}`}
+              refreshKey={`${state.clock?.current_ts ?? ''}|${state.live_quote?.timestamp ?? ''}|${state.live_quote?.price ?? ''}|${state.clock?.status ?? ''}`}
               enabled={ws.hydrated}
               cutMode={cutMode}
               activeTool={activeTool}
@@ -1604,6 +1688,7 @@ export default function App() {
           sessionsCount: sessions.length,
           notesCount: notes.length,
           unreadAlertsCount: newAlerts,
+          liveTickers,
         }}
         onExecuteResult={handleVoiceAction}
       />

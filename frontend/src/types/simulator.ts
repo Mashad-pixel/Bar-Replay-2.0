@@ -227,10 +227,37 @@ export interface LiveQuotePayload {
   price: number | null;
   bid: number | null;
   ask: number | null;
+  spread?: number;
+  change?: number;
+  change_pct?: number;
+  high_24h?: number;
+  low_24h?: number;
+  sparkline?: number[];
+  direction?: 'up' | 'down' | 'flat';
   timestamp: number;
   provider: string;
   market_open: boolean;
   stale?: boolean;
+}
+
+export interface MarketTickerSnapshot {
+  symbol: string;
+  display_name: string;
+  asset_category: string;
+  price_precision: number;
+  price: number;
+  bid: number;
+  ask: number;
+  spread: number;
+  change: number;
+  change_pct: number;
+  high_24h: number;
+  low_24h: number;
+  sparkline: number[];
+  direction: 'up' | 'down' | 'flat';
+  timestamp: number;
+  provider: string;
+  market_open: boolean;
 }
 
 export interface ReplayStatePayload {

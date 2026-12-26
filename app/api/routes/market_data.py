@@ -2,6 +2,7 @@ from typing import Optional
 from fastapi import APIRouter, File, HTTPException, Query, UploadFile
 from ...indicators.indicator_engine import SUPPORTED_INDICATORS
 from ...market_data.instruments import registry
+from ...market_data.live_feed import live_feed
 from ...market_data.live_sync import compute_t_minus_1_3y_window, sync_instrument_3y_to_yesterday
 from ..dependencies import store
 
@@ -11,6 +12,11 @@ router = APIRouter(prefix="/api", tags=["market_data"])
 @router.get("/instruments")
 def list_instruments():
     return [{**spec.to_dict(), "availability": store.get_availability(spec.symbol)} for spec in registry.list_all()]
+
+
+@router.get("/markets/live")
+def list_live_markets():
+    return {"tickers": live_feed.get_all_market_tickers(store)}
 
 
 @router.get("/indicators/supported")

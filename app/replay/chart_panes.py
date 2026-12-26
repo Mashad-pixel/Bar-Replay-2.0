@@ -103,6 +103,16 @@ def build_pane(
     frontier = int(engine.clock.current_ts) if (engine.clock is not None and not engine.is_live) else None
     indicators = [{**cfg, "params": _normalize_params(cfg.get("params") or {})} for cfg in indicators]
 
+    if engine.is_live:
+        try:
+            base_df = engine.data_store.load_bars(sym)
+            stored_last = int(base_df["time"].iloc[-1]) if not base_df.empty else 0
+            if hasattr(engine.live_feed, "seed_symbol"):
+                engine.live_feed.seed_symbol(sym, base_df)
+            engine.live_feed.refresh_live(sym, stored_last_ts=stored_last, force_backfill=False)
+        except Exception:
+            pass
+
     vis = engine._get_visible_bars(sym, timeframe, end)
     if vis.empty:
         lo, hi = engine.data_store.get_timeframe_bounds(sym, timeframe)

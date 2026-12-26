@@ -9,6 +9,7 @@ import {
   ChartDrawing,
   ChartType,
   InstrumentSpec,
+  MarketTickerSnapshot,
   MultiChartPanelState,
   OrderPreviewPayload,
   ReplayStatePayload,
@@ -157,6 +158,7 @@ export const api = {
     setAuthToken(null);
   },
   listInstruments: () => req<InstrumentSpec[]>('/api/instruments'),
+  listLiveMarkets: () => req<{ tickers: MarketTickerSnapshot[] }>('/api/markets/live'),
   getRiskAttribution: (lookback = 200) => req<RiskAttributionPayload>(`/api/risk/attribution?lookback=${lookback}`),
   getRiskAlerts: (lookback = 200) => req<RiskAlertsPayload>(`/api/risk/alerts?lookback=${lookback}`),
   backtestMeta: () => req<BacktestMeta>('/api/backtests/meta'),
