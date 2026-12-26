@@ -1,4 +1,5 @@
 import type { DockTab } from '../components/panels/BottomWorkspaceDock';
+import type { NewsCategory } from '../features/news/components/NewsView';
 import type {
   AnalyticsPayload,
   ChartType,
@@ -25,6 +26,7 @@ export type AssistantMainView =
 
 export type VoiceWebsiteCommand =
   | { type: 'navigate_view'; view: AssistantMainView }
+  | { type: 'filter_news'; category?: NewsCategory; query?: string }
   | { type: 'open_dock'; tab: DockTab }
   | { type: 'close_dock' }
   | { type: 'open_settings' }
@@ -110,7 +112,7 @@ const DISMISS_ORB_PHRASE_REGEX =
   /\b(?:hide|close|dismiss|minimize|exit)\s+(?:the\s+|this\s+)?orbs?\b/i;
 
 const WAKE_PHRASE_REGEX =
-  /(?:^|[\s,!.?-]+)(?:(?:hey|hay|hi|hello|okay|ok|yo)[\s,!.?-]+)?orbs?\b/i;
+  /(?:^|[\s,!.?-]+)(?:(?:hey|hay|hi|hello|okay|ok|yo)[\s,!.?-]+)?(?:orbs?|aurbs?|orbes?|oarb)\b/i;
 
 const WAKE_FILLER_ONLY_REGEX =
   /^(?:[\s,!.?:\-]+)?(?:help(?:\s+me)?(?:\s+out)?|please|now|right\s+now|here|bro|buddy|there|with\s+my\s+work|from\s+my\s+work|with\s+this|with\s+something)?[\s,!.?:\-]*$/i;
@@ -228,16 +230,25 @@ function precisionForSymbol(symbol: string, ctx: WebsiteVoiceContext): number {
   return symbol.includes('JPY') ? 3 : symbol.startsWith('XA') || symbol === 'USOIL' ? 2 : 5;
 }
 
+function friendlySymbolName(symbol: string, ctx: WebsiteVoiceContext): string {
+  const found = INSTRUMENT_ALIASES.find((a) => a.symbol === symbol);
+  if (found) return found.label;
+  const spec = ctx.instruments.find((i) => i.symbol === symbol);
+  return spec ? `${spec.display_name} (${symbol})` : symbol;
+}
+
 function describeSinglePosition(pos: OpenPosition, ctx: WebsiteVoiceContext): string {
   const prec = precisionForSymbol(pos.symbol, ctx);
   const lots = Number(pos.lots ?? 0);
   const upnl = Number(pos.unrealized_pnl ?? 0);
+  const sideWord = pos.direction === 'LONG' ? 'buy' : 'sell';
+  const label = friendlySymbolName(pos.symbol, ctx);
   const pnlWord =
     upnl > 0
-      ? `an unrealized profit of ${fmtSignedUsd(upnl)}`
+      ? `Your current profit is ${fmtUsd(upnl)}`
       : upnl < 0
-      ? `an unrealized loss of ${fmtSignedUsd(upnl)}`
-      : 'breakeven ($0.00 unrealized P&L)';
+      ? `Your current loss is ${fmtUsd(Math.abs(upnl))}`
+      : 'You are at breakeven with $0.00 P&L';
   const stops: string[] = [];
   if (pos.stop_loss !== null && pos.stop_loss !== undefined) {
     stops.push(`stop-loss at ${fmtPrice(pos.stop_loss, prec)}`);
@@ -246,7 +257,41 @@ function describeSinglePosition(pos: OpenPosition, ctx: WebsiteVoiceContext): st
     stops.push(`take-profit at ${fmtPrice(pos.take_profit, prec)}`);
   }
   const stopText = stops.length > 0 ? `, with ${stops.join(' and ')}` : '';
-  return `${pos.direction} ${lots.toFixed(2)} lots on ${pos.symbol} (${pos.leverage}x ${pos.margin_mode.toLowerCase()}) entered at ${fmtPrice(pos.entry_price, prec)}, currently at ${fmtPrice(pos.mark_price, prec)} with ${pnlWord}${stopText}`;
+  return `a ${sideWord} position in ${label}, ${lots.toFixed(2)} lots (${pos.leverage}x ${pos.margin_mode.toLowerCase()}), entered at ${fmtPrice(pos.entry_price, prec)}, currently at ${fmtPrice(pos.mark_price, prec)}${stopText}. ${pnlWord}`;
+}
+
+const ORDINAL_WORDS: Record<string, number> = {
+  first: 1, second: 2, third: 3, fourth: 4, fifth: 5,
+  sixth: 6, seventh: 7, eighth: 8, ninth: 9, tenth: 10,
+  eleventh: 11, twelfth: 12, thirteenth: 13, fourteenth: 14, fifteenth: 15,
+  sixteenth: 16, seventeenth: 17, eighteenth: 18, nineteenth: 19, twentieth: 20,
+};
+
+function parseNewsOrdinal(q: string): number | 'last' | null {
+  if (/\b(last|oldest|final)\s+(news|headline|story|article|item)\b/i.test(q)) {
+    return 'last';
+  }
+  const numMatch = q.match(/\b(\d{1,2})\s*(?:st|nd|rd|th)\s*(?:news|headline|story|article|item)?\b/i)
+    || q.match(/\b(?:news|headline|story|article|number|#)\s*(?:number\s*)?(\d{1,2})\b/i);
+  if (numMatch) {
+    const n = Number(numMatch[1]);
+    if (n >= 1 && n <= 60) return n;
+  }
+  for (const [word, n] of Object.entries(ORDINAL_WORDS)) {
+    if (new RegExp(`\\b${word}\\s+(?:news|headline|story|article|item)\\b`, 'i').test(q)) {
+      return n;
+    }
+  }
+  return null;
+}
+
+function matchNewsCategory(q: string): NewsCategory | null {
+  if (/\b(forex|fx|currenc(?:y|ies))\b/i.test(q)) return 'Forex';
+  if (/\b(metals?|bullion)\b/i.test(q)) return 'Metals';
+  if (/\b(energy)\b/i.test(q)) return 'Energy';
+  if (/\b(today('?s)?)\b/i.test(q)) return 'Today';
+  if (/\b(macro|general\s+markets?)\b/i.test(q)) return 'Markets';
+  return null;
 }
 
 export function buildTradesStatusReply(ctx: WebsiteVoiceContext): string {
@@ -257,18 +302,24 @@ export function buildTradesStatusReply(ctx: WebsiteVoiceContext): string {
       const summary = describeSinglePosition(positions[0], ctx);
       const closedNote =
         trades.length > 0
-          ? ` You also have ${trades.length} completed ${trades.length === 1 ? 'trade' : 'trades'} recorded in your journal.`
+          ? ` You also have ${trades.length} completed ${trades.length === 1 ? 'trade' : 'trades'} recorded.`
           : '';
-      return `Yes, you have taken a trade. You are currently in a ${summary}.${closedNote}`;
+      return `Yes, you have ${summary}.${closedNote}`;
     }
 
     const totalUnrealized = positions.reduce((acc, p) => acc + Number(p.unrealized_pnl ?? 0), 0);
+    const totalWord =
+      totalUnrealized > 0
+        ? `a total profit of ${fmtUsd(totalUnrealized)}`
+        : totalUnrealized < 0
+        ? `a total loss of ${fmtUsd(Math.abs(totalUnrealized))}`
+        : 'breakeven ($0.00)';
     const details = positions
       .slice(0, 3)
       .map((p) => describeSinglePosition(p, ctx))
-      .join('; ');
+      .join(' Also, ');
     const more = positions.length > 3 ? ` (plus ${positions.length - 3} more)` : '';
-    return `Yes, you currently have ${positions.length} active positions open: ${details}${more}. Total unrealized P&L is ${fmtSignedUsd(totalUnrealized)}.`;
+    return `Yes, you currently have ${positions.length} active positions open: ${details}${more}. Overall you are at ${totalWord}.`;
   }
 
   if (trades.length > 0) {
@@ -517,9 +568,9 @@ async function evaluateSingleStep(
     return { action: 'answer', reply: summary };
   }
 
-  // 7. Trades Taken / Active Positions Check ("is there any trades which have been taken?", "have I taken any trades?", "do I have any open positions?")
+  // 7. Trades Taken / Active Positions Check ("is there any trades which have been taken?", "tell me my positions and which trade", "what is my profit or loss")
   const isTradesOrPositionsQuery =
-    /\b(trades?\s+(which\s+)?(have\s+|has\s+)?been\s+taken|taken\s+any\s+trades?|any\s+trades?\s+taken|have\s+i\s+(taken|placed|made|executed)\s+any\s+trades?|did\s+i\s+take\s+any\s+trades?|any\s+(open\s+|active\s+)?(trades?|positions?)|open\s+positions?|current\s+positions?|my\s+positions?|my\s+trades?|am\s+i\s+in\s+a(ny)?\s+(trade|position)|what\s+(trade|position)s?\s+(am\s+i|do\s+i)|how\s+(is|are)\s+my\s+(trade|position)s?|trade\s+history)\b/i.test(
+    /\b(trades?\s+(which\s+)?(have\s+|has\s+)?been\s+taken|taken\s+any\s+trades?|any\s+trades?\s+taken|have\s+i\s+(taken|placed|made|executed)\s+any\s+trades?|did\s+i\s+take\s+any\s+trades?|any\s+(open\s+|active\s+)?(trades?|positions?)|open\s+positions?|current\s+positions?|my\s+positions?|my\s+trades?|which\s+trades?|which\s+positions?|what\s+(buy|sell|long|short)\s+positions?|buy\s+or\s+sell\s+positions?|am\s+i\s+in\s+a(ny)?\s+(trade|position)|what\s+(trade|position)s?\s+(am\s+i|do\s+i)|how\s+(is|are)\s+my\s+(trade|position)s?|current\s+p\s*&?\s*l|my\s+p\s*&?\s*l|my\s+profit\s+or\s+loss|profit\s+or\s+loss|trade\s+history)\b/i.test(
       q
     );
 
@@ -726,47 +777,123 @@ async function evaluateSingleStep(
     };
   }
 
-  // Live / Today's trading news ("open news", "latest news", "gold news", "today's news")
-  if (/\b(news|headlines?|updates?\s+on\s+(?:the\s+)?market|what'?s\s+happening\s+in\s+(?:the\s+)?market)\b/i.test(q)) {
+  // Live / Scoped / Ordinal trading news
+  // Handles: "news for EUR/USD", "gold news", "only forex news", "give me the 7th news", "8th news", "today's news"
+  const ordinal = parseNewsOrdinal(q);
+  const newsCat = matchNewsCategory(q);
+  const isNewsIntent =
+    ordinal !== null ||
+    /\b(news|headlines?|updates?\s+on\s+(?:the\s+)?market|what'?s\s+happening\s+in\s+(?:the\s+)?market)\b/i.test(q);
+
+  if (isNewsIntent) {
     const matchedSym = matchInstrument(q);
     const items = ctx.liveNews ?? [];
-    const wantToday = /\btoday('?s)?\b/i.test(q);
-    const todayPool = wantToday ? items.filter((n) => n.is_today) : items;
-    const basePool = todayPool.length > 0 ? todayPool : items;
-    const scoped = matchedSym
-      ? basePool.filter((n) => (n.symbol || '').toUpperCase() === matchedSym.symbol)
-      : basePool;
-    const pick = scoped.length > 0 ? scoped : basePool;
 
-    if (hasNavVerb && !matchedSym && !/\b(latest|today|what|tell|read)\b/i.test(q)) {
+    // Apply STRICT filtering — NEVER dump unrelated headlines when user asks for a specific symbol or category!
+    let scoped = items;
+    let targetCategory: NewsCategory = 'All';
+    let targetQuery = '';
+
+    if (newsCat === 'Today') {
+      targetCategory = 'Today';
+      scoped = scoped.filter((n) => n.is_today);
+    } else if (newsCat) {
+      targetCategory = newsCat;
+      scoped = scoped.filter((n) => n.category.toLowerCase() === newsCat.toLowerCase());
+    }
+
+    if (matchedSym) {
+      targetQuery = matchedSym.symbol;
+      const symUp = matchedSym.symbol.toUpperCase();
+      const shortTerm = matchedSym.symbol.replace('/', '').toLowerCase();
+      const wordHint =
+        symUp === 'XAU/USD' ? 'gold' :
+        symUp === 'XAG/USD' ? 'silver' :
+        symUp === 'USOIL' ? 'oil' :
+        symUp === 'NAS100' ? 'nasdaq' :
+        symUp.split('/')[0].toLowerCase();
+      scoped = scoped.filter((n) => {
+        const hay = `${n.symbol || ''} ${n.title} ${n.summary}`.toLowerCase();
+        return (n.symbol || '').toUpperCase() === symUp || hay.includes(shortTerm) || hay.includes(wordHint);
+      });
+    }
+
+    const filterCmd: VoiceWebsiteCommand = {
+      type: 'filter_news',
+      category: targetCategory,
+      query: targetQuery,
+    };
+
+    // Case A: User asked for a specific headline by number ("7th news", "8th news", "first headline", "last news")
+    if (ordinal !== null) {
+      const list = scoped;
+      if (list.length === 0) {
+        const scopeLabel = matchedSym ? matchedSym.label : targetCategory !== 'All' ? targetCategory : 'market';
+        return {
+          action: 'navigate',
+          path: '/news',
+          command: filterCmd,
+          reply: `There are no ${scopeLabel} news headlines available right now.`,
+        };
+      }
+      const idx = ordinal === 'last' ? list.length - 1 : ordinal - 1;
+      if (idx < 0 || idx >= list.length) {
+        return {
+          action: 'navigate',
+          path: '/news',
+          command: filterCmd,
+          reply: `There are only ${list.length} headlines loaded right now, so there is no headline number ${ordinal}.`,
+        };
+      }
+      const item = list[idx];
+      const summaryBit = item.summary ? ` ${item.summary}` : '';
       return {
         action: 'navigate',
         path: '/news',
-        command: { type: 'navigate_view', view: 'news' },
-        reply: pick.length > 0
-          ? `Opening Market News. Top headline right now: ${pick[0].title}.`
-          : 'Opening Market News.',
+        command: filterCmd,
+        reply: `Headline number ${idx + 1} from ${item.source}: ${item.title}.${summaryBit}`,
       };
     }
-    if (pick.length === 0) {
+
+    // Case B: User asked for a specific symbol or category with zero matching items — be honest!
+    if (scoped.length === 0) {
+      if (matchedSym) {
+        return {
+          action: 'navigate',
+          path: '/news',
+          command: filterCmd,
+          reply: `Opening Market News filtered to ${matchedSym.label}. There are no ${matchedSym.label} headlines in the feed right now.`,
+        };
+      }
+      if (targetCategory !== 'All') {
+        return {
+          action: 'navigate',
+          path: '/news',
+          command: filterCmd,
+          reply: `Opening ${targetCategory} news. There are no ${targetCategory} headlines in the feed right now.`,
+        };
+      }
       return {
         action: 'navigate',
         path: '/news',
-        command: { type: 'navigate_view', view: 'news' },
+        command: filterCmd,
         reply: 'Opening Market News. Headlines are still loading from the feeds.',
       };
     }
-    const top = pick.slice(0, 3).map((n) => n.title).join('. ');
-    const lead =
-      matchedSym && scoped.length > 0
-        ? `Here are the latest ${matchedSym.label} headlines. `
-        : wantToday && todayPool.length > 0
-        ? "Here is today's market news. "
-        : 'Here are the latest trading headlines. ';
+
+    // Case C: Return ONLY the matching scoped headlines (strictly no unrelated stuff)
+    const top = scoped.slice(0, 3).map((n) => n.title).join('. ');
+    const lead = matchedSym
+      ? `Opening ${matchedSym.label} news only. `
+      : targetCategory === 'Today'
+      ? "Opening today's market news. "
+      : targetCategory !== 'All'
+      ? `Opening ${targetCategory} news only. `
+      : 'Opening Market News. ';
     return {
       action: 'navigate',
       path: '/news',
-      command: { type: 'navigate_view', view: 'news' },
+      command: filterCmd,
       reply: `${lead}${top}.`,
     };
   }

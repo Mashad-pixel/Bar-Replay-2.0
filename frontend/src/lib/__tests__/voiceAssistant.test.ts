@@ -331,9 +331,41 @@ describe('ReplayDesk Siri Website Voice Assistant', () => {
         ],
       })
     );
-    expect(newsRes.command).toEqual({ type: 'navigate_view', view: 'news' });
-    expect(newsRes.reply).toContain('Gold (XAU/USD) headlines');
+    expect(newsRes.command).toEqual({ type: 'filter_news', category: 'All', query: 'XAU/USD' });
+    expect(newsRes.reply).toContain('Gold (XAU/USD) news only');
     expect(newsRes.reply).toContain('Gold rallies as Treasury yields pull back');
+    expect(newsRes.reply).not.toContain('Euro steadies');
+
+    const sampleNews = [
+      {
+        id: '1', title: 'Gold rallies as Treasury yields pull back', summary: 'Spot XAU/USD gained.',
+        url: 'https://example.com/gold', source: 'FXStreet', category: 'Metals', symbol: 'XAU/USD',
+        published_at: 'Fri, 26 Dec 2026 04:00:00 GMT',
+      },
+      {
+        id: '2', title: 'Euro steadies ahead of ECB remarks', summary: 'EUR/USD trades in a tight range.',
+        url: 'https://example.com/eur', source: 'Yahoo Finance', category: 'Forex', symbol: 'EUR/USD',
+        published_at: 'Fri, 26 Dec 2026 03:50:00 GMT',
+      },
+    ];
+    const fxOnly = await evaluateWebsiteVoiceQuery('Give me news only for forex', makeContext({ liveNews: sampleNews }));
+    expect(fxOnly.command).toEqual({ type: 'filter_news', category: 'Forex', query: '' });
+    expect(fxOnly.reply).toContain('Forex news only');
+    expect(fxOnly.reply).toContain('Euro steadies');
+    expect(fxOnly.reply).not.toContain('Gold rallies');
+
+    const eurOnly = await evaluateWebsiteVoiceQuery('Give me news for EUR/USD', makeContext({ liveNews: sampleNews }));
+    expect(eurOnly.command).toEqual({ type: 'filter_news', category: 'All', query: 'EUR/USD' });
+    expect(eurOnly.reply).toContain('Euro steadies');
+    expect(eurOnly.reply).not.toContain('Gold rallies');
+
+    const secondNews = await evaluateWebsiteVoiceQuery('Give me the 2nd news', makeContext({ liveNews: sampleNews }));
+    expect(secondNews.reply).toContain('Headline number 2');
+    expect(secondNews.reply).toContain('Euro steadies');
+
+    const oilNone = await evaluateWebsiteVoiceQuery('Give me oil news', makeContext({ liveNews: sampleNews }));
+    expect(oilNone.reply).toContain('no WTI Crude Oil (USOIL) headlines');
+    expect(oilNone.reply).not.toContain('Gold rallies');
   });
 
   it('opens stats panel AND speaks trading stats when user asks to check stats', async () => {
@@ -392,11 +424,11 @@ describe('ReplayDesk Siri Website Voice Assistant', () => {
       'Is there any trades which have been taken?',
       ctx
     );
-    expect(res.reply).toMatch(/Yes, you have taken a trade/i);
-    expect(res.reply).toContain('LONG 0.10 lots on XAU/USD');
+    expect(res.reply).toMatch(/Yes, you have a buy position in Gold \(XAU\/USD\)/i);
+    expect(res.reply).toContain('0.10 lots');
     expect(res.reply).toContain('2,650.00');
     expect(res.reply).toContain('2,655.40');
-    expect(res.reply).toContain('+$54.00');
+    expect(res.reply).toContain('Your current profit is $54.00');
   });
 
   it('picks the most recent closed trade by exit_timestamp regardless of array sort order', async () => {

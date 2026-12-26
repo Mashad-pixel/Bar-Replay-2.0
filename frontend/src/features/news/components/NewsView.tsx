@@ -1,25 +1,40 @@
 import React, { useMemo, useState } from 'react';
-import { ExternalLink, Newspaper, RefreshCw, Search } from 'lucide-react';
+import { ExternalLink, Newspaper, RefreshCw, Search, X } from 'lucide-react';
 import { LiveNewsItem } from '../../../types/simulator';
+
+export type NewsCategory = 'All' | 'Today' | 'Metals' | 'Forex' | 'Energy' | 'Markets';
 
 interface Props {
   news: LiveNewsItem[];
   loading?: boolean;
+  category?: NewsCategory;
+  query?: string;
+  onCategoryChange?: (c: NewsCategory) => void;
+  onQueryChange?: (q: string) => void;
   onRefresh: () => Promise<void>;
   onOpenInstrument?: (symbol: string) => void;
 }
 
-const CATEGORIES = ['All', 'Today', 'Metals', 'Forex', 'Energy', 'Markets'] as const;
+const CATEGORIES: NewsCategory[] = ['All', 'Today', 'Metals', 'Forex', 'Energy', 'Markets'];
 
 export const NewsView: React.FC<Props> = ({
   news,
   loading = false,
+  category: controlledCategory,
+  query: controlledQuery,
+  onCategoryChange,
+  onQueryChange,
   onRefresh,
   onOpenInstrument,
 }) => {
-  const [category, setCategory] = useState<(typeof CATEGORIES)[number]>('All');
-  const [query, setQuery] = useState('');
+  const [localCategory, setLocalCategory] = useState<NewsCategory>('All');
+  const [localQuery, setLocalQuery] = useState('');
   const [refreshing, setRefreshing] = useState(false);
+
+  const category = controlledCategory ?? localCategory;
+  const query = controlledQuery ?? localQuery;
+  const setCategory = onCategoryChange ?? setLocalCategory;
+  const setQuery = onQueryChange ?? setLocalQuery;
 
   const todayCount = useMemo(() => news.filter((n) => n.is_today).length, [news]);
 
@@ -78,6 +93,22 @@ export const NewsView: React.FC<Props> = ({
                   <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[10px] font-bold uppercase bg-emerald-500/15 text-emerald-300 border border-emerald-400/30">
                     {todayCount > 0 ? `${todayCount} Published Today` : 'Latest Headlines'}
                   </span>
+                  {(category !== 'All' || query.trim()) && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setCategory('All');
+                        setQuery('');
+                      }}
+                      className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-semibold bg-[#1a253b] text-cyan-300 border border-cyan-400/30 hover:bg-[#22314f]"
+                    >
+                      <span>
+                        {category !== 'All' ? category : 'Filtered'}
+                        {query.trim() ? `: ${query.trim()}` : ''}
+                      </span>
+                      <X size={10} />
+                    </button>
+                  )}
                 </div>
                 <p className="text-xs text-[#8b9bb4] mt-0.5">{todayLabel} · Forex, Gold, Silver, Crude Oil &amp; Macro</p>
               </div>
@@ -123,10 +154,10 @@ export const NewsView: React.FC<Props> = ({
           </div>
         </div>
 
-        {/* Headlines Grid */}
+        {/* Headlines Grid (numbered so "give me the 7th news" matches directly!) */}
         {filtered.length > 0 ? (
           <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
-            {filtered.map((item) => (
+            {filtered.map((item, idx) => (
               <div
                 key={item.id}
                 className="rounded-2xl border border-[#1c2638] hover:border-cyan-400/45 bg-[#0e1421] p-4 shadow-lg flex flex-col justify-between gap-3 transition"
@@ -134,6 +165,9 @@ export const NewsView: React.FC<Props> = ({
                 <div className="space-y-2">
                   <div className="flex items-center justify-between gap-2 text-[10.5px]">
                     <div className="flex items-center gap-2">
+                      <span className="px-1.5 py-0.5 rounded bg-[#18233a] text-[#94a3b8] font-mono font-bold text-[9.5px]">
+                        #{idx + 1}
+                      </span>
                       <span className="font-bold uppercase tracking-wider text-cyan-300">{item.source}</span>
                       {item.is_today && (
                         <span className="px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-300 border border-emerald-400/25 font-bold uppercase text-[9.5px]">
@@ -185,7 +219,9 @@ export const NewsView: React.FC<Props> = ({
           <div className="rounded-2xl border border-dashed border-[#1e2a40] bg-[#0e1421] py-14 text-center text-xs text-[#7c8da6]">
             {category === 'Today'
               ? 'No headlines stamped with today’s UTC date were returned by the feeds yet. Switch to "All" or click Refresh.'
-              : 'No market headlines available right now. Check your backend internet connection and click Refresh.'}
+              : query.trim()
+              ? `No headlines match "${query.trim()}" right now. Clear the filter or click Refresh.`
+              : `No ${category} headlines available right now. Check your backend connection and click Refresh.`}
           </div>
         )}
       </div>

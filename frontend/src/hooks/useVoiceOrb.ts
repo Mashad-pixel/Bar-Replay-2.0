@@ -967,16 +967,23 @@ export function useVoiceOrb(options: {
   // Retry voice recognition automatically once the connection comes back
   useEffect(() => {
     if (typeof window === "undefined") return;
+    const tryResumeStandby = () => {
+      if (modeRef.current === "idle" && wakeEnabledRef.current && micPermissionRef.current === "granted") {
+        scheduleWakeStandby(150);
+      }
+    };
     const onOnline = () => {
       networkFailRef.current = 0;
       setSpeechUnavailable(false);
       setMicError(null);
-      if (modeRef.current === "idle" && wakeEnabledRef.current && micPermissionRef.current === "granted") {
-        scheduleWakeStandby(300);
-      }
+      tryResumeStandby();
     };
     window.addEventListener("online", onOnline);
-    return () => window.removeEventListener("online", onOnline);
+    window.addEventListener("focus", tryResumeStandby);
+    return () => {
+      window.removeEventListener("online", onOnline);
+      window.removeEventListener("focus", tryResumeStandby);
+    };
   }, [scheduleWakeStandby]);
 
   // React to wakeEnabled toggle changes

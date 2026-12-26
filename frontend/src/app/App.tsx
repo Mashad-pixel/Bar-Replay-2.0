@@ -10,7 +10,7 @@ import { ReplayBar } from '../features/replay/components/ReplayBar';
 import { OrderTicketDrawer, TicketSizingMode } from '../features/trading/components/OrderTicketDrawer';
 import { WatchlistView } from '../features/watchlist/components/WatchlistView';
 import { ExploreView } from '../features/explore/components/ExploreView';
-import { NewsView } from '../features/news/components/NewsView';
+import { NewsCategory, NewsView } from '../features/news/components/NewsView';
 import { JournalView } from '../features/journal/components/JournalView';
 import { ProfileView } from '../features/profile/components/ProfileView';
 import { BacktestView } from '../features/backtest/components/BacktestView';
@@ -128,6 +128,8 @@ export default function App() {
   const [liveTickers, setLiveTickers] = useState<Record<string, MarketTickerSnapshot>>({});
   const [liveNews, setLiveNews] = useState<LiveNewsItem[]>([]);
   const [newsLoading, setNewsLoading] = useState(false);
+  const [newsCategory, setNewsCategory] = useState<NewsCategory>('All');
+  const [newsQuery, setNewsQuery] = useState('');
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [infoMsg, setInfoMsg] = useState<string | null>(null);
 
@@ -750,6 +752,11 @@ export default function App() {
       case 'navigate_view':
         setActiveView(cmd.view);
         break;
+      case 'filter_news':
+        setActiveView('news');
+        setNewsCategory(cmd.category ?? 'All');
+        setNewsQuery(cmd.query ?? '');
+        break;
       case 'open_dock':
         openDockSection(cmd.tab);
         break;
@@ -1040,6 +1047,10 @@ export default function App() {
         <NewsView
           news={liveNews}
           loading={newsLoading}
+          category={newsCategory}
+          query={newsQuery}
+          onCategoryChange={setNewsCategory}
+          onQueryChange={setNewsQuery}
           onRefresh={() => refreshNews(true)}
           onOpenInstrument={(sym) => openInstrumentInChart(sym, 'live')}
         />
