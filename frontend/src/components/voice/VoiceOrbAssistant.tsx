@@ -28,7 +28,12 @@ export const VoiceOrbAssistant: React.FC<VoiceOrbAssistantProps> = ({ context, o
     wakePhraseEnabled: true,
   });
 
-  const { orbVisible, orbState, listening, dismissOrb } = voice;
+  const { orbVisible, orbState, listening, dismissOrb, speechUnavailable } = voice;
+
+  // If the browser's speech service can't be reached, fall back to typing (replies stay spoken)
+  useEffect(() => {
+    if (speechUnavailable) setTyping(true);
+  }, [speechUnavailable]);
 
   // Escape hides the orb
   useEffect(() => {

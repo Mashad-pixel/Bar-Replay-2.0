@@ -47,6 +47,17 @@ type AfterSpeakAction = "standby" | "listen_command" | "dismiss";
 
 const MIC_PERMISSION_STORAGE_KEY = "replaydesk_orb_mic_granted";
 
+function describeSpeechNetworkProblem(): string {
+  if (typeof navigator !== "undefined" && navigator.onLine === false) {
+    return "You appear to be offline. Voice recognition needs an internet connection. You can type a command instead and I'll still answer in voice.";
+  }
+  const isBrave = typeof navigator !== "undefined" && !!(navigator as unknown as { brave?: unknown }).brave;
+  if (isBrave) {
+    return "Brave blocks the speech service that voice recognition uses. Use Chrome or Edge for voice, or type a command and I'll still answer in voice.";
+  }
+  return "Your browser can't reach its speech service (Chrome and Edge send audio to Google's servers). Check your internet, VPN, firewall or ad-blocker. You can type a command instead and I'll still answer in voice.";
+}
+
 function getSpeechRecognitionCtor(): SpeechRecognitionCtor | null {
   if (typeof window === "undefined") return null;
   const w = window as unknown as {
@@ -91,6 +102,7 @@ export function useVoiceOrb(options: {
   const [reply, setReply] = useState("");
   const [listening, setListening] = useState(false);
   const [taskProgress, setTaskProgress] = useState<{ current: number; total: number } | null>(null);
+  const [speechUnavailable, setSpeechUnavailable] = useState(false);
   const voiceOutputAvailable =
     typeof window !== "undefined" && "speechSynthesis" in window && typeof SpeechSynthesisUtterance !== "undefined";
   const [wakeStandbyActive, setWakeStandbyActive] = useState(false);
@@ -117,6 +129,7 @@ export function useVoiceOrb(options: {
   const utteranceRef = useRef<SpeechSynthesisUtterance | null>(null);
   const utterancesRef = useRef<SpeechSynthesisUtterance[]>([]);
   const speakIdRef = useRef<number>(0);
+  const networkFailRef = useRef<number>(0);
   const rafRef = useRef<number>(0);
   const pulseRafRef = useRef<number>(0);
   const speakWatchdogRef = useRef<number>(0);
@@ -541,6 +554,11 @@ export function useVoiceOrb(options: {
       const text = results.map((r) => r[0]?.transcript ?? "").join("").trim();
       latestTranscriptRef.current = text;
       setTranscript(text);
+      if (networkFailRef.current > 0) {
+        networkFailRef.current = 0;
+        setSpeechUnavailable(false);
+        setMicError(null);
+      }
 
       const last = results[results.length - 1];
       if (last && last.isFinal && !handledFinalRef.current && text.length > 0) {
@@ -555,6 +573,20 @@ export function useVoiceOrb(options: {
         setMicPermission("denied");
         setMicError("Microphone or speech recognition permission was blocked by the browser.");
         stopMic(false);
+        return;
+      }
+      if (ev?.error === "network") {
+        networkFailRef.current += 1;
+        stopMic(false);
+        if (networkFailRef.current < 3 && typeof navigator !== "undefined" && navigator.onLine !== false) {
+          // Transient hiccup: quietly try again
+          window.setTimeout(() => {
+            if (mountedRef.current && modeRef.current === "idle") void startCommandListeningRef.current();
+          }, 700);
+        } else {
+          setSpeechUnavailable(true);
+          setMicError(describeSpeechNetworkProblem());
+        }
         return;
       }
       if (ev?.error && ev.error !== "no-speech" && ev.error !== "aborted") {
@@ -626,6 +658,11 @@ export function useVoiceOrb(options: {
 
     rec.onresult = (ev: SpeechRecognitionEventLike) => {
       wakeBackoffMsRef.current = 300;
+      if (networkFailRef.current > 0) {
+        networkFailRef.current = 0;
+        setSpeechUnavailable(false);
+        setMicError(null);
+      }
       const total = ev.results.length;
       if (total === 0) return;
 
@@ -691,6 +728,15 @@ export function useVoiceOrb(options: {
       }
 
       if (ev?.error === "aborted") return;
+      if (ev?.error === "network") {
+        networkFailRef.current += 1;
+        if (networkFailRef.current >= 3 || (typeof navigator !== "undefined" && navigator.onLine === false)) {
+          // Stop hammering a speech service that can't be reached; resume when the browser is back online
+          setSpeechUnavailable(true);
+          setMicError(describeSpeechNetworkProblem());
+          return;
+        }
+      }
       wakeBackoffMsRef.current = Math.min(2000, wakeBackoffMsRef.current * 1.6);
       scheduleWakeStandby(wakeBackoffMsRef.current);
     };
@@ -766,6 +812,8 @@ export function useVoiceOrb(options: {
       stopMic(true);
       return;
     }
+    networkFailRef.current = 0;
+    setSpeechUnavailable(false);
     await startCommandListening();
   }, [listening, startCommandListening, stopMic]);
 
@@ -860,6 +908,21 @@ export function useVoiceOrb(options: {
     return () => document.removeEventListener("visibilitychange", onVisibilityChange);
   }, [scheduleWakeStandby, stopActiveRecognition]);
 
+  // Retry voice recognition automatically once the connection comes back
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const onOnline = () => {
+      networkFailRef.current = 0;
+      setSpeechUnavailable(false);
+      setMicError(null);
+      if (modeRef.current === "idle" && wakeEnabledRef.current && micPermissionRef.current === "granted") {
+        scheduleWakeStandby(300);
+      }
+    };
+    window.addEventListener("online", onOnline);
+    return () => window.removeEventListener("online", onOnline);
+  }, [scheduleWakeStandby]);
+
   // React to wakeEnabled toggle changes
   useEffect(() => {
     wakeEnabledRef.current = wakeEnabled;
@@ -895,6 +958,7 @@ export function useVoiceOrb(options: {
     orbVisible,
     setOrbVisible,
     taskProgress,
+    speechUnavailable,
     voiceOutputAvailable,
     summonOrb,
     dismissOrb,
