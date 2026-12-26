@@ -3,6 +3,7 @@ from fastapi import APIRouter, File, HTTPException, Query, UploadFile
 from ...indicators.indicator_engine import SUPPORTED_INDICATORS
 from ...market_data.instruments import registry
 from ...market_data.live_feed import live_feed
+from ...market_data.live_news import live_news
 from ...market_data.live_sync import compute_t_minus_1_3y_window, sync_instrument_3y_to_yesterday
 from ..dependencies import store
 
@@ -17,6 +18,11 @@ def list_instruments():
 @router.get("/markets/live")
 def list_live_markets():
     return {"tickers": live_feed.get_all_market_tickers(store)}
+
+
+@router.get("/news/live")
+def list_live_news(limit: int = Query(16, ge=1, le=40), symbol: Optional[str] = Query(default=None)):
+    return {"items": live_news.get_headlines(limit=limit, symbol=symbol)}
 
 
 @router.get("/indicators/supported")

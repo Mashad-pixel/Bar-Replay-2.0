@@ -15,6 +15,7 @@ import {
 import {
   AnalyticsPayload,
   InstrumentSpec,
+  LiveNewsItem,
   MarketTickerSnapshot,
   OpenPosition,
   TradeRecord,
@@ -24,6 +25,7 @@ import { LiveSparkline } from '../../../components/common/LiveSparkline';
 interface Props {
   instruments: InstrumentSpec[];
   tickers?: Record<string, MarketTickerSnapshot>;
+  news?: LiveNewsItem[];
   positions?: OpenPosition[];
   analytics?: AnalyticsPayload;
   trades: TradeRecord[];
@@ -46,6 +48,7 @@ function fmtPx(val: number | undefined | null, precision: number): string {
 export const ExploreView: React.FC<Props> = ({
   instruments,
   tickers = {},
+  news = [],
   positions = [],
   analytics,
   trades,
@@ -293,6 +296,52 @@ export const ExploreView: React.FC<Props> = ({
               </div>
             );
           })}
+        </div>
+
+        {/* Live Trading News Feed */}
+        <div className="rounded-2xl border border-[#1c2638] bg-[#0e1421] p-4 shadow-lg space-y-3">
+          <div className="flex items-center justify-between">
+            <h2 className="text-sm font-bold text-white flex items-center gap-2">
+              <Radio size={15} className="text-cyan-400" />
+              <span>Live Trading News</span>
+            </h2>
+            <span className="inline-flex items-center gap-1.5 text-[10.5px] font-semibold text-emerald-300">
+              <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
+              {news.length > 0 ? `${news.length} Headlines` : 'Refreshing…'}
+            </span>
+          </div>
+          {news.length > 0 ? (
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
+              {news.slice(0, 8).map((item) => (
+                <a
+                  key={item.id}
+                  href={item.url}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="rounded-xl bg-[#090d16] hover:bg-[#11192a] border border-[#182235] hover:border-cyan-400/40 p-3 flex flex-col gap-1.5 transition"
+                >
+                  <div className="flex items-center justify-between gap-2 text-[10px]">
+                    <span className="font-bold uppercase tracking-wider text-cyan-300">{item.source}</span>
+                    {item.symbol && (
+                      <span className="px-1.5 py-0.5 rounded bg-[#162136] text-[#cbd5e1] font-mono">
+                        {item.symbol}
+                      </span>
+                    )}
+                  </div>
+                  <div className="text-xs font-semibold text-white leading-snug line-clamp-2">
+                    {item.title}
+                  </div>
+                  {item.summary && (
+                    <div className="text-[11px] text-[#7c8da6] line-clamp-2">{item.summary}</div>
+                  )}
+                </a>
+              ))}
+            </div>
+          ) : (
+            <div className="rounded-xl border border-dashed border-[#1e2a40] py-6 text-center text-xs text-[#7c8da6]">
+              Live market headlines will appear here automatically when the backend can reach public RSS feeds.
+            </div>
+          )}
         </div>
 
         {/* Bottom Split: Saved Replay Sessions & Recent Closed Trades */}

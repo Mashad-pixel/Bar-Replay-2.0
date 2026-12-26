@@ -4,6 +4,7 @@ import type {
   ChartType,
   IndicatorConfig,
   InstrumentSpec,
+  LiveNewsItem,
   MarketTickerSnapshot,
   OpenPosition,
   PendingOrder,
@@ -99,6 +100,7 @@ export interface WebsiteVoiceContext {
   notesCount: number;
   unreadAlertsCount: number;
   liveTickers?: Record<string, MarketTickerSnapshot>;
+  liveNews?: LiveNewsItem[];
 }
 
 export const WAKE_WORD_DISPLAY = 'Orb';
@@ -719,6 +721,33 @@ async function evaluateSingleStep(
       path: '/chart',
       command: { type: 'restart_replay' },
       reply: 'Restarting your current Bar Replay session.',
+    };
+  }
+
+  // Live trading news ("latest news", "gold news", "market news", "what's happening in the market")
+  if (/\b(news|headlines?|updates?\s+on\s+(?:the\s+)?market|what'?s\s+happening\s+in\s+(?:the\s+)?market)\b/i.test(q)) {
+    const matchedSym = matchInstrument(q);
+    const items = ctx.liveNews ?? [];
+    const scoped = matchedSym
+      ? items.filter((n) => (n.symbol || '').toUpperCase() === matchedSym.symbol)
+      : items;
+    const pick = scoped.length > 0 ? scoped : items;
+    if (pick.length === 0) {
+      return {
+        action: 'navigate',
+        path: '/explore',
+        command: { type: 'navigate_view', view: 'explore' },
+        reply: 'Opening Explore Markets where the live trading news feed is located. Headlines are still loading.',
+      };
+    }
+    const top = pick.slice(0, 3).map((n) => n.title).join('. ');
+    const lead =
+      matchedSym && scoped.length > 0
+        ? `Here are the latest ${matchedSym.label} headlines. `
+        : 'Here are the latest live trading headlines. ';
+    return {
+      action: 'answer',
+      reply: `${lead}${top}.`,
     };
   }
 

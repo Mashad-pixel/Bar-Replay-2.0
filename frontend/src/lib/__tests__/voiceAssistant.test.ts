@@ -283,6 +283,37 @@ describe('ReplayDesk Siri Website Voice Assistant', () => {
     expect(movers.action).toBe('answer');
     expect(movers.reply).toContain('top gainer is XAU/USD');
     expect(movers.reply).toContain('weakest is EUR/USD');
+
+    const newsRes = await evaluateWebsiteVoiceQuery(
+      'Hey Orb, what is the latest gold news?',
+      makeContext({
+        liveNews: [
+          {
+            id: '1',
+            title: 'Gold rallies as Treasury yields pull back',
+            summary: 'Spot XAU/USD gained in early trade.',
+            url: 'https://example.com/gold',
+            source: 'FXStreet',
+            category: 'Metals',
+            symbol: 'XAU/USD',
+            published_at: 'Fri, 26 Dec 2026 04:00:00 GMT',
+          },
+          {
+            id: '2',
+            title: 'Euro steadies ahead of ECB remarks',
+            summary: 'EUR/USD trades in a tight range.',
+            url: 'https://example.com/eur',
+            source: 'Yahoo Finance',
+            category: 'Forex',
+            symbol: 'EUR/USD',
+            published_at: 'Fri, 26 Dec 2026 03:50:00 GMT',
+          },
+        ],
+      })
+    );
+    expect(newsRes.action).toBe('answer');
+    expect(newsRes.reply).toContain('Gold (XAU/USD) headlines');
+    expect(newsRes.reply).toContain('Gold rallies as Treasury yields pull back');
   });
 
   it('opens stats panel AND speaks trading stats when user asks to check stats', async () => {

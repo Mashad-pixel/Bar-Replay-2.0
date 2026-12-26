@@ -260,6 +260,17 @@ export interface MarketTickerSnapshot {
   market_open: boolean;
 }
 
+export interface LiveNewsItem {
+  id: string;
+  title: string;
+  summary: string;
+  url: string;
+  source: string;
+  category: string;
+  symbol: string | null;
+  published_at: string;
+}
+
 export interface ReplayStatePayload {
   alert_events?: AlertEvent[];
   mode?: string;

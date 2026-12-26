@@ -131,9 +131,27 @@ export const VoiceOrbAssistant: React.FC<VoiceOrbAssistantProps> = ({ context, o
         </div>
       )}
 
-      {/* The orb itself: SHDR-18, bottom right. Idle, thinking and speaking each look different. */}
+      {/* The orb itself: SHDR-18, bottom right. Floating speech bubble ABOVE shows user's question. */}
       {orbVisible && (
         <div className="pointer-events-auto flex flex-col items-center gap-1.5" aria-label="ReplayDesk voice orb">
+          {/* Floating speech bubble showing what Orb is listening to / heard from the user (never Orb's reply text) */}
+          {(voice.transcript || listening) && (
+            <div
+              role="status"
+              aria-live="polite"
+              data-testid="orb-transcript-bubble"
+              className="relative max-w-[280px] rounded-2xl border border-cyan-400/35 bg-[#0b1324]/92 px-3.5 py-2 text-center text-[12px] font-medium leading-snug text-white shadow-[0_12px_36px_rgba(0,0,0,0.65)] backdrop-blur-xl"
+            >
+              <span>
+                {voice.transcript ? `“${voice.transcript}”` : 'Listening…'}
+              </span>
+              <span
+                aria-hidden="true"
+                className="absolute -bottom-1.5 left-1/2 -translate-x-1/2 w-3 h-3 rotate-45 bg-[#0b1324]/92 border-r border-b border-cyan-400/35"
+              />
+            </div>
+          )}
+
           {showReplyText && (
             <div className="max-w-[280px] rounded-2xl bg-[#0d1424]/95 border border-white/10 px-3 py-2 text-[11.5px] leading-relaxed text-[#e2e8f0] shadow-xl">
               {voice.reply}

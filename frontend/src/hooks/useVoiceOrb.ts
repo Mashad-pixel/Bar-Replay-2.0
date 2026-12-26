@@ -314,11 +314,11 @@ export function useVoiceOrb(options: {
         voiceMapRef.current = assignDistinctVoices();
       }
 
+      const wasBusy =
+        window.speechSynthesis.speaking || window.speechSynthesis.pending;
       try {
-        window.speechSynthesis.cancel();
-        if (window.speechSynthesis.paused) {
-          window.speechSynthesis.resume();
-        }
+        if (wasBusy) window.speechSynthesis.cancel();
+        if (window.speechSynthesis.paused) window.speechSynthesis.resume();
       } catch {
         // ignore
       }
@@ -352,18 +352,22 @@ export function useVoiceOrb(options: {
       const matched = voiceMapRef.current[id];
       const utts = chunks.map((chunk, idx) => {
         const u = new SpeechSynthesisUtterance(chunk);
+        u.lang = "en-US";
         if (matched) u.voice = matched;
         u.rate = preset.rate;
         u.pitch = preset.pitch;
         u.volume = preset.volume;
         if (idx === 0) {
           u.onstart = () => {
+            if (speakIdRef.current !== myId) return;
             cancelAnimationFrame(pulseRafRef.current);
             pulseRafRef.current = requestAnimationFrame(pulse);
           };
         }
         if (idx === chunks.length - 1) u.onend = settle;
-        u.onerror = settle;
+        u.onerror = () => {
+          if (idx === chunks.length - 1) settle();
+        };
         return u;
       });
       // Pin references so Chromium never garbage-collects them before `onend` fires
@@ -374,17 +378,30 @@ export function useVoiceOrb(options: {
       const maxSpeechMs = Math.max(4500, Math.min(150000, text.length * 110));
       speakWatchdogRef.current = window.setTimeout(settle, maxSpeechMs);
 
-      try {
-        for (const u of utts) window.speechSynthesis.speak(u);
-      } catch {
-        settle();
+      const dispatchSpeak = () => {
+        if (settled || speakIdRef.current !== myId) return;
+        try {
+          if (window.speechSynthesis.paused) window.speechSynthesis.resume();
+          for (const u of utts) window.speechSynthesis.speak(u);
+          // Start visual pulsing immediately in case the browser delays `onstart`
+          if (!pulseRafRef.current) pulseRafRef.current = requestAnimationFrame(pulse);
+        } catch {
+          settle();
+        }
+      };
+
+      // Chrome silently drops `speak()` if called on the same tick as `cancel()`
+      if (wasBusy) {
+        window.setTimeout(dispatchSpeak, 60);
+      } else {
+        dispatchSpeak();
       }
     },
     [finishSpeaking, stopActiveRecognition, stopAudioMeter]
   );
 
   const submitQuery = useCallback(
-    async (rawText: string) => {
+    async (rawText: string, displayTranscript?: string) => {
       const cleaned = rawText.trim();
       if (!cleaned) return;
 
@@ -392,7 +409,7 @@ export function useVoiceOrb(options: {
       stopSpeaking(false);
       setOrbVisible(true);
       setMicError(null);
-      setTranscript(cleaned);
+      setTranscript((displayTranscript ?? cleaned).trim());
       modeRef.current = "thinking";
       setOrbState("thinking");
 
@@ -642,7 +659,7 @@ export function useVoiceOrb(options: {
       }
     };
 
-    const handleFinalWake = (remainder: string) => {
+    const handleFinalWake = (remainder: string, rawHeard?: string) => {
       clearInterimTimer();
       if (wakeHandled || !mountedRef.current) return;
       wakeHandled = true;
@@ -651,10 +668,11 @@ export function useVoiceOrb(options: {
       setOrbVisible(true);
       optionsRef.current.onWake?.();
 
+      const display = (rawHeard || (remainder ? `${WAKE_WORD_DISPLAY}, ${remainder}` : WAKE_WORD_DISPLAY)).trim();
       if (remainder.length > 0) {
-        void submitQuery(remainder);
+        void submitQuery(remainder, display);
       } else {
-        setTranscript(WAKE_WORD_DISPLAY);
+        setTranscript(display);
         speak("Yes, I'm here. What do you need?", undefined, "listen_command");
       }
     };
@@ -689,20 +707,21 @@ export function useVoiceOrb(options: {
       if (parsed.matched) {
         wakeMatchedInTurn = true;
         wakeRemainderInTurn = parsed.remainder;
-        // Pop the orb onto the screen immediately on interim wake detection
+        // Pop the orb onto the screen immediately on interim wake detection and show exact heard phrase
         setOrbVisible(true);
         optionsRef.current.onWake?.();
-        setTranscript(parsed.remainder ? `${WAKE_WORD_DISPLAY} — ${parsed.remainder}` : WAKE_WORD_DISPLAY);
+        setTranscript(combined);
 
         const latestSegment = ev.results[total - 1];
         if (latestSegment?.isFinal) {
-          handleFinalWake(parsed.remainder);
+          handleFinalWake(parsed.remainder, combined);
         } else {
           // Chrome can stall on interim results with room noise; fire wake after a brief settle pause
           clearInterimTimer();
           const capturedRemainder = parsed.remainder;
+          const capturedRaw = combined;
           wakeInterimTimer = window.setTimeout(() => {
-            handleFinalWake(capturedRemainder);
+            handleFinalWake(capturedRemainder, capturedRaw);
           }, 950);
         }
       }

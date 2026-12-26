@@ -31,7 +31,7 @@ import { VoiceOrbAssistant } from '../components/voice/VoiceOrbAssistant';
 import type { VoiceActionResult } from '../lib/voiceAssistant';
 import {
   ChartDrawing, ChartType, DrawingTool, IndicatorConfig, InstrumentSpec,
-  MarketTickerSnapshot, ReplayStatePayload, Timeframe, UpdateInterval,
+  LiveNewsItem, MarketTickerSnapshot, ReplayStatePayload, Timeframe, UpdateInterval,
 } from '../types/simulator';
 
 const TIMEFRAMES: Timeframe[] = ['1m', '5m', '15m', '30m', '45m', '1h', '2h', '4h', '1W'];
@@ -125,6 +125,7 @@ export default function App() {
   const [sessions, setSessions] = useState<any[]>([]);
   const [notes, setNotes] = useState<any[]>([]);
   const [liveTickers, setLiveTickers] = useState<Record<string, MarketTickerSnapshot>>({});
+  const [liveNews, setLiveNews] = useState<LiveNewsItem[]>([]);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [infoMsg, setInfoMsg] = useState<string | null>(null);
 
@@ -285,6 +286,25 @@ export default function App() {
     };
     void pullTickers();
     const id = window.setInterval(pullTickers, 1300);
+    return () => {
+      alive = false;
+      window.clearInterval(id);
+    };
+  }, []);
+
+  // Poll live trading news headlines periodically (every 3 minutes)
+  useEffect(() => {
+    let alive = true;
+    const pullNews = async () => {
+      try {
+        const res = await api.listLiveNews(16);
+        if (alive) setLiveNews(res.items || []);
+      } catch {
+        // transient hiccup
+      }
+    };
+    void pullNews();
+    const id = window.setInterval(pullNews, 180000);
     return () => {
       alive = false;
       window.clearInterval(id);
@@ -990,6 +1010,7 @@ export default function App() {
         <ExploreView
           instruments={instruments}
           tickers={liveTickers}
+          news={liveNews}
           positions={state.positions || []}
           analytics={state.analytics}
           trades={state.trades || []}
@@ -1725,6 +1746,7 @@ export default function App() {
           notesCount: notes.length,
           unreadAlertsCount: newAlerts,
           liveTickers,
+          liveNews,
         }}
         onExecuteResult={handleVoiceAction}
       />
