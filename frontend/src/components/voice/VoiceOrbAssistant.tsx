@@ -14,8 +14,6 @@ interface VoiceOrbAssistantProps {
   onExecuteResult: (result: VoiceActionResult) => void;
 }
 
-const IDLE_AUTOHIDE_MS = 30000;
-
 export const VoiceOrbAssistant: React.FC<VoiceOrbAssistantProps> = ({ context, onExecuteResult }) => {
   const [typing, setTyping] = useState(false);
   const [textInput, setTextInput] = useState('');
@@ -43,13 +41,6 @@ export const VoiceOrbAssistant: React.FC<VoiceOrbAssistantProps> = ({ context, o
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [orbVisible, dismissOrb]);
-
-  // Tuck the orb away after a stretch of inactivity (say "Orb" to bring it back)
-  useEffect(() => {
-    if (!orbVisible || orbState !== 'idle' || listening || typing) return;
-    const id = window.setTimeout(() => dismissOrb(), IDLE_AUTOHIDE_MS);
-    return () => window.clearTimeout(id);
-  }, [orbVisible, orbState, listening, typing, dismissOrb]);
 
   const handleTextSubmit = async (e: React.FormEvent) => {
     e.preventDefault();

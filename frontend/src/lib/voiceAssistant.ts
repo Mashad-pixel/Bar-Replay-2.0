@@ -1080,7 +1080,7 @@ async function evaluateSingleStep(
 
   // 14. Dismiss / Hide the Siri Orb when the user finishes their work
   if (
-    /^(?:thanks?(?:\s+you)?|thank\s+you(?:\s+so\s+much|\s+very\s+much)?|bye|goodbye|that'?s\s+all|i'?m\s+done|nothing\s+else|dismiss|go\s+to\s+sleep|(?:close|hide|dismiss|minimize|exit)(?:\s+(?:the\s+|this\s+)?(?:orb|assistant|siri|voice\s+assistant))?)[.!?]*$/i.test(
+    /^(?:(?:okay|ok|alright)\s+)?(?:(?:thanks?(?:\s+you)?|thank\s+you(?:\s+so\s+much|\s+very\s+much)?)(?:[\s,]+(?:you\s+can\s+(?:go|leave)(?:\s+now)?|go(?:\s+away)?|leave|exit|bye|goodbye))?|you\s+can\s+(?:go|leave)(?:\s+now)?|go\s+away|go(?:\s+now)?|leave(?:\s+now)?|exit(?:\s+(?:orb|assistant))?|stop\s+listening|bye|goodbye|see\s+ya|that'?s\s+all|i'?m\s+done|nothing\s+else|dismiss|go\s+to\s+sleep|(?:close|hide|dismiss|minimize)(?:\s+(?:the\s+|this\s+)?(?:orb|assistant|siri|voice\s+assistant))?)[.!?]*$/i.test(
       q
     )
   ) {
@@ -1276,7 +1276,7 @@ export function splitIntoSteps(text: string): string[] {
   if (!cleaned) return [];
 
   const marked = cleaned
-    .replace(/\b(?:and\s+then|after\s+that|afterwards|after\s+which|then)\b/gi, '|')
+    .replace(/\b(?:and\s+then|after\s+that|after\s+this|afterwards|after\s+which|and\s+after\s+that|next|then)\b/gi, '|')
     .replace(/[;,]+/g, '|')
     .replace(new RegExp(`\\s+and\\s+(?=(?:${ACTION_VERBS})\\b)`, 'gi'), '|');
 

@@ -95,6 +95,8 @@ export function useVoiceOrb(options: {
 }) {
   const [orbState, setOrbState] = useState<OrbState>("idle");
   const [orbVisible, setOrbVisible] = useState<boolean>(false);
+  const orbVisibleRef = useRef<boolean>(false);
+  orbVisibleRef.current = orbVisible;
   const [voiceId, setVoiceId] = useState<VoicePresetId>(options.defaultVoice ?? "nova");
   const [inputVol, setInputVol] = useState(0);
   const [outputVol, setOutputVol] = useState(0.15);
@@ -440,16 +442,17 @@ export function useVoiceOrb(options: {
             if (cmds[i].type === "dismiss_orb") continue;
             if (total > 1) setTaskProgress({ current: Math.min(total, i + 1), total });
             optionsRef.current.onNavigate?.(res.path ?? "", { ...res, command: cmds[i], commands: undefined });
-            if (cmds.length > 1 && i < cmds.length - 1) await sleep(260);
+            if (cmds.length > 1 && i < cmds.length - 1) await sleep(1100);
           }
         }
         setTaskProgress(null);
-        speak(res.reply, undefined, isDismiss ? "dismiss" : "standby");
+        // Stay open and keep listening until the user explicitly dismisses Orb ("exit", "go", "thank you, you can leave", etc.)
+        speak(res.reply, undefined, isDismiss ? "dismiss" : "listen_command");
       } catch (err) {
         if (!mountedRef.current) return;
         setTaskProgress(null);
         const msg = err instanceof Error ? err.message : "Something went wrong while checking ReplayDesk.";
-        speak(msg, undefined, "standby");
+        speak(msg, undefined, "listen_command");
       }
     },
     [speak, stopMic, stopSpeaking]
@@ -617,6 +620,15 @@ export function useVoiceOrb(options: {
       if (!handledFinalRef.current && pending.length > 0) {
         handledFinalRef.current = true;
         void submitQuery(pending);
+      } else if (orbVisibleRef.current && modeRef.current === "command_listening") {
+        // Keep listening continuously while Orb is open until the user says "exit" / "go" / "thank you, you can leave"
+        stopAudioMeter();
+        modeRef.current = "idle";
+        window.setTimeout(() => {
+          if (mountedRef.current && orbVisibleRef.current && modeRef.current === "idle") {
+            void startCommandListeningRef.current();
+          }
+        }, 250);
       } else {
         stopMic(true);
       }

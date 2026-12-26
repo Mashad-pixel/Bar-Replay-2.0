@@ -222,13 +222,33 @@ describe('ReplayDesk Siri Website Voice Assistant', () => {
     expect(oneBreath.command).toEqual({ type: 'navigate_view', view: 'journal' });
   });
 
-  it('dismisses the orb back to standby when user says thank you or hide orb', async () => {
-    const thanks = await evaluateWebsiteVoiceQuery('Thank you', makeContext());
-    expect(thanks.command).toEqual({ type: 'dismiss_orb' });
-    expect(thanks.reply).toContain('Orb');
+  it('dismisses the orb back to standby when user says thank you, exit, go, or you can leave', async () => {
+    for (const phrase of [
+      'Thank you',
+      'Thank you, you can leave',
+      'Exit',
+      'Go',
+      'You can go now',
+      'Hide orb',
+    ]) {
+      const res = await evaluateWebsiteVoiceQuery(phrase, makeContext());
+      expect(res.command).toEqual({ type: 'dismiss_orb' });
+      expect(res.reply).toContain('Orb');
+    }
+  });
 
-    const hide = await evaluateWebsiteVoiceQuery('Hide orb', makeContext());
-    expect(hide.command).toEqual({ type: 'dismiss_orb' });
+  it('multitasks "Hey Orb, open calendar, after that open my profile" sequentially', async () => {
+    const res = await evaluateWebsiteVoiceQuery(
+      'Hey Orb, open calendar, after that open my profile',
+      makeContext()
+    );
+    expect(res.stepCount).toBe(2);
+    expect(res.commands).toEqual([
+      { type: 'navigate_view', view: 'calendar' },
+      { type: 'navigate_view', view: 'profile' },
+    ]);
+    expect(res.reply).toContain('Trading Calendar');
+    expect(res.reply).toContain('Trader Profile');
   });
 
   it('opens the Trade Journal when user asks to open their journal', async () => {
